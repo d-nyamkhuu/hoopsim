@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hoopsim"
+version = "0.2.0"
+description = "Synthetic basketball footage + multi-task training-label generator (pure-NumPy game engine + Blender renderer)"
+readme = "README.md"
+license = {file = "LICENSE"}
+authors = [{name = "Nyamkhuu Demberelsuren"}]
+requires-python = ">=3.13"
+keywords = [
+    "basketball",
+    "synthetic-data",
+    "computer-vision",
+    "sports-analytics",
+    "blender",
+    "object-detection",
+    "pose-estimation",
+    "multi-object-tracking",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Graphics :: 3D Rendering",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "numpy>=1.24",
+    "pillow>=10",
+    "opencv-python-headless>=4.9",
+    "scipy>=1.11",
+    "trimesh>=4.0",
+]
+
+[project.optional-dependencies]
+dev = ["pycocotools>=2.0.7", "matplotlib>=3.7", "ruff>=0.8"]
+
+[project.urls]
+Homepage = "https://github.com/d-nyamkhuu/hoopsim"
+Repository = "https://github.com/d-nyamkhuu/hoopsim"
+Issues = "https://github.com/d-nyamkhuu/hoopsim/issues"
+
+[project.scripts]
+hoopsim = "hoopsim.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["hoopsim*"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 140
