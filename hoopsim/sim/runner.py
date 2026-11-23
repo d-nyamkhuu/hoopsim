@@ -1,0 +1,121 @@
+"""Run the game engine for one clip and collect per-frame ground truth (no rendering)."""
+from __future__ import annotations
+
+import math
+from dataclasses import asdict
+
+import numpy as np
+
+from .action_capture import apply_capture, clear_contacts, clear_torso, steady_elbows, steady_wrists, steer_dribble
+from ..core.court import get_court
+from .events import EventNotFound, event_selector, matching_event, preferred_start
+from .game import Director, Game, OUTCOMES
+from .motion import DRIBBLES
+from .plays import assign_marks, game_script
+from .scenarios import SCENARIO_STARTS, scenario_script
+
+
+def build_script(g: Game):
+    """Top-level script dispatcher breaking the plays <-> scenarios circular import."""
+    if g.start in SCENARIO_STARTS:
+        assign_marks(g)
+        yield from scenario_script(g)
+        while True:
+            yield
+    yield from game_script(g)
+
+
+def simulate(duration=10.0, fps=30.0, seed=0, court="nba", start=None, outcomes=None, weights=None,
+             defense="man", warmup=0.6, teams=None, n_refs=3, progress=None, pace=1.0, board_shape="rect",
+             required_event=None, max_event_attempts=8, environment=None):
+    """Collect frames, events and game state. Pass defense=None to sample a dataset scheme."""
+    if max_event_attempts < 1:
+        raise ValueError("max_event_attempts must be positive")
+    selector = event_selector(required_event) if required_event is not None else None
+    if start is None:
+        start = preferred_start(required_event, "halfcourt")
+    if outcomes is None and required_event in OUTCOMES:
+        outcomes = [required_event]
+    attempts = max_event_attempts if selector else 1
+    for attempt in range(attempts):
+        # Preserve the normal first seed. Subsequent candidates have distinct streams for
+        # each dataset slot, even when neighbouring slots start from consecutive seeds.
+        candidate = seed if attempt == 0 else int(np.random.SeedSequence([seed, attempt, 3917]).generate_state(1)[0])
+        result = _simulate_once(duration, fps, candidate, court, start, outcomes, weights, defense,
+                                warmup, teams, n_refs, progress, pace, board_shape, environment)
+        match = matching_event(result["events"], selector) if selector else None
+        if selector and match is None:
+            continue
+        apply_capture(result["frames"], result["game"].people, fps)
+        heights = {p.pid: p.body.height for p in result["game"].people}
+        steady_elbows(result["frames"], fps, heights=heights)
+        ball_r = getattr(getattr(result["game"], "c", None), "ball_radius", 0.1194)
+        steer_dribble(result["frames"], result["game"].people, fps, ball_r)
+        clear_torso(result["frames"], result["game"].people, fps)
+        clear_contacts(result["frames"], result["game"].people, fps, ball_r)
+        # the clearing passes' elbows obey the turn-rate limit and the flare cap again, unless that buries them
+        steady_elbows(result["frames"], fps, heights=heights)
+        steady_wrists(result["frames"])
+        for frame in result["frames"]:
+            frame["t"] = float(frame["t"] - result["t0"])
+        if selector:
+            result["selection"] = dict(required_event=required_event, initial_seed=seed, simulation_seed=candidate,
+                                       attempts=attempt + 1, frame=match["frame"], type=match["type"])
+        return result
+    raise EventNotFound(f"No observed {required_event!r} in {attempts} simulation attempt(s) "
+                        f"of {duration}s from seed {seed}. Try a longer clip or a different start.")
+
+
+def _simulate_once(duration, fps, seed, court, start, outcomes, weights, defense, warmup,
+                   teams, n_refs, progress, pace, board_shape, environment):
+    rng = np.random.default_rng(seed)
+    c = get_court(court, board_shape)
+    director = Director(rng, weights=weights, forced=outcomes, pace=pace)
+    g = Game(c, rng, fps=fps, director=director, start=start, defense=defense, n_refs=n_refs, teams=teams,
+             environment=environment)
+    # warm up: feet plant / bodies settle. Half-court / transition starts hold the play for the warm-up time
+    # (game_script reads g.warmup) so no decisive action is cut off before frame 0.
+    g.warmup = warmup
+    g.script = build_script(g)
+    n_frames = int(round(duration * fps))
+    n_warm = int(round(warmup * fps)) * g.k
+    for _ in range(n_warm):
+        g.step()
+    t0 = g.t
+    frames = []
+    while len(frames) < n_frames:
+        for _ in range(g.k):
+            g.step()
+        snap = g.snapshot()
+        tick, pivot, steps = snap["held_footwork"]
+        snap["held_footwork"] = (-1 if tick < 0 else max(0, (tick - n_warm) // g.k), pivot, steps)
+        snap["_capture"] = [(g.ball.dribble_phase if p.act.name in DRIBBLES else p.info["tn"],
+                             p.act.t0, p.left_handed ^ p.act.mirror, g.ball.dribble_hand) for p in g.people]
+        g.cut_flag = False
+        frames.append(snap)
+        if progress and len(frames) % 30 == 0:
+            progress(len(frames), n_frames)
+    events = []
+    # These setup events mark states that can straddle the first exported frame.
+    opening_setup = {}
+    for e in g.events:
+        if e.t >= t0:
+            break
+        if e.type in ("free_throw_setup", "inbound_setup", "possession_start"):
+            opening_setup[e.type] = e
+        elif e.type == "possession_change":
+            opening_setup.pop("possession_start", None)
+        elif e.type in ("free_throw", "inbound"):
+            opening_setup.pop(e.type + "_setup", None)
+    for e in g.events:
+        # phase markers raised while the scene settled (before frame 0) describe the state the clip opens in
+        d = asdict(e)
+        d["t"] = float(e.t - t0)
+        if e.t < t0 and (e.type in ("warmup", "break", "period_start", "timeout", "period_end", "game_end")
+                         or opening_setup.get(e.type) is e):
+            d["t"] = 0.0
+        d["frame"] = int(math.floor(d["t"] * fps + 1e-6))
+        if d["frame"] < 0 or d["frame"] >= n_frames:
+            continue
+        events.append(d)
+    return dict(frames=frames, events=events, game=g, court=c, fps=fps, t0=t0)
