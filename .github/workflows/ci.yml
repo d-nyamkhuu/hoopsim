@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: false
+
+      - name: Install dependencies
+        run: uv pip install -e ".[dev]"
+
+      - name: Lint (syntax & undefined names)
+        run: .venv/bin/ruff check --select E9,F63,F7,F82 hoopsim tests
+
+      - name: Verify CLI & engine-only simulation on fresh clone
+        run: |
+          .venv/bin/hoopsim list
+          .venv/bin/hoopsim simulate --out /tmp/ci_sim --seed 1 --duration 1.0 --fps 24
+
+      - name: Run unit tests (fast pure-NumPy suite)
+        run: |
+          .venv/bin/python -m unittest -v \
+            tests/test_bulk.py \
+            tests/test_pipeline_review.py \
+            tests/test_analytics_labels.py \
+            tests/test_officiating.py \
+            tests/test_closeup_geometry.py \
+            tests/test_tactics.py \
+            tests/test_motion_repertoire.py
