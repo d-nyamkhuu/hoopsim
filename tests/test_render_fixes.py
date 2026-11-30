@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import math
 import os
@@ -180,15 +181,16 @@ class Stages(unittest.TestCase):
 
 
 class VendoredFont(unittest.TestCase):
-    def test_vendored_font_preferred_and_identical_to_host_font(self):
+    def test_vendored_font_preferred_and_pinned(self):
         from sim2rim.assets import gfx
         self.assertTrue(os.path.isfile(gfx.VENDORED_FONT))
         self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(gfx.VENDORED_FONT), "LICENSE")))
         self.assertEqual(gfx.FONT_CANDIDATES[0], gfx.VENDORED_FONT)
         self.assertEqual(gfx.load_font(40).path, gfx.VENDORED_FONT)
-        host = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-        if os.path.isfile(host):
-            self.assertEqual(Path(host).read_bytes(), Path(gfx.VENDORED_FONT).read_bytes())
+        # Pin the vendored file itself (DejaVu 2.37 from Debian fonts-dejavu-core), not the host's copy:
+        # distro builds of the same DejaVu release differ byte-for-byte (e.g. FontForge FFTM timestamps).
+        digest = hashlib.sha256(Path(gfx.VENDORED_FONT).read_bytes()).hexdigest()
+        self.assertEqual(digest, "aa2ebed70cf6a389400a49feeb976c785de411f387d0cff998472590760cc2b6")
 
 
 if __name__ == "__main__":
