@@ -71,6 +71,17 @@ Requested acknowledgement (keep with anything published from this project):
 
 ---
 
+## Motion Reference Material (not redistributed)
+
+Some hand-keyed action poses in `hoopsim/sim/motion.py` and `action_capture.py` (layup carry, floater off-arm,
+screen stance, chest-pass follow-through) were tuned by measuring joint angles in a commercial Unity
+animation pack (Studio33 Interactive Basketball) and in broadcast footage, using the offline tools under
+`tools/realism/`. Only hand-written numeric pose parameters live in this repository; no animation data, meshes,
+frames or converted clips from those sources are committed, bundled in the Docker image, or downloaded at runtime.
+All motion data that ships with hoopsim is the CMU set described above.
+
+---
+
 ## Generated Graphics
 
 Team names, emblems, wordmarks, sponsor panels, banners, kit lettering, and floor surfaces are drawn by `hoopsim/assets/naming.py`, `hoopsim/assets/logos.py`, `hoopsim/assets/kits.py`, and `hoopsim/assets/floors.py` from random syllables and procedural geometry. Blocklists filter names that collide with real cities, clubs, brands, or three-letter club codes; the lists are best-effort, so review generated names before publishing a dataset.

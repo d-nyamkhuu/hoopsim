@@ -35,8 +35,6 @@ for seed in seeds:
     sk = contact_skate(jt[f0:toff + 1, [h]], air[f0:toff + 1, None], cut[f0:toff + 1], fps=30)
     m = showcase_metrics(r)
     # body-axis tilt (ankle midpoint -> head top) and trunk tilt (pelvis -> neck) from vertical, gather..landing
-    def tilt(a, b):
-        v = jt[a:b, h, J[b_]] if False else None
     seg = slice(f0, land + 1)
     ank = (jt[seg, h, J["l_ankle"]] + jt[seg, h, J["r_ankle"]]) / 2
     ax = jt[seg, h, J["head_top"]] - ank; tr = jt[seg, h, J["neck"]] - jt[seg, h, J["pelvis"]]

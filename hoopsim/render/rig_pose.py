@@ -589,26 +589,49 @@ def _skin(hand_mesh, transforms):
     total = np.bincount(vertex_ids[sel], weights=weights[sel], minlength=len(verts))
     use = total > 0.5
     T = len(next(iter(transforms.values()))[0])
-    skin, idx = np.zeros((T, len(verts), 3)), np.cumsum(use) - 1
+    # Accumulate straight into the used-vertex layout (the full-mesh buffer was allocated and sliced 100s of times
+    # per clip), and use a plain indexed `+=` when a bone lists each vertex once: the same float additions in the same
+    # order as np.add.at (bit-identical), without its slow unbuffered scatter path.
+    skin, idx = np.zeros((T, int(use.sum()), 3)), np.cumsum(use) - 1
     for n, (delta, head, rh) in transforms.items():
         if n not in names:
             continue
         m = (bone_ids == names.index(n)) & use[vertex_ids]
         ids = vertex_ids[m]
         w = weights[m] / total[ids]
-        np.add.at(skin, (slice(None), ids), ((delta @ (verts[ids] - rh).T).transpose(0, 2, 1) + head[:, None]) * w[None, :, None])
-    return skin[:, use]
+        contrib = ((delta @ (verts[ids] - rh).T).transpose(0, 2, 1) + head[:, None]) * w[None, :, None]
+        cols = idx[ids]
+        if len(np.unique(cols)) == len(cols):
+            skin[:, cols] += contrib
+        else:
+            np.add.at(skin, (slice(None), cols), contrib)
+    return skin
+
+
+def _seg_dist(p, a, b):
+    """Distance from points p [n, 3] to segments a-b [n, 3]."""
+    ab = b - a
+    t = np.clip(np.einsum("ni,ni->n", p - a, ab) / np.maximum((ab * ab).sum(-1), 1e-12), 0, 1)
+    return np.linalg.norm(p - (a + ab * t[:, None]), axis=-1)
 
 
 def _obstacles(ball, radius, joints, J, height, side):
     """What a hand must not sink into: the ball, and (with joints + height) its own thighs and trunk. Each entry is
-    (depth(points [n, V, 3], idx) -> [n, V], centre(point [n, 3], idx) -> [n, 3], trigger, target) in metres."""
+    (depth(points [n, V, 3], idx) -> [n, V], centre(point [n, 3], idx) -> [n, 3], trigger, target,
+    reach(wrist [n, 3], idx) -> [n]) in metres. `reach` is a lower bound on the distance from the wrist to any point
+    with positive depth: a hand whose vertices all lie within L of the wrist cannot touch the obstacle where
+    reach > L, so those frames need no skinning."""
     obs = [(lambda pts, idx: radius - np.linalg.norm(pts - ball[idx, None], axis=-1),
-            lambda c, idx: ball[idx], 0.004, 0.001)]            # fingertips resting on the ball are fine
+            lambda c, idx: ball[idx], 0.004, 0.001,              # fingertips resting on the ball are fine
+            lambda w, idx: np.linalg.norm(w - ball[idx], axis=-1) - radius)]
     if joints is None or height is None:
         return obs
-    from hoopsim.sim.action_capture import THIGH_PROFILE, torso_depth
+    from hoopsim.sim.action_capture import THIGH_PROFILE, TORSO_PROFILE, torso_depth
     H = float(height)
+    thigh_r = float(THIGH_PROFILE[:, 1].max()) * H
+    # torso_depth > 0 needs a point inside the ellipse (half axes hw, hd around yc) at a in (-0.05, 1) along
+    # pelvis->neck, i.e. within sqrt(hw^2 + (|yc| + hd)^2) = sqrt(p0^2 + max(p1, p2)^2) * H of that axis segment.
+    torso_r = float(np.sqrt(TORSO_PROFILE[:, 1] ** 2 + np.maximum(TORSO_PROFILE[:, 2], TORSO_PROFILE[:, 3]) ** 2).max()) * H
     for s2 in "lr":
         hip, knee = joints[:, J[s2 + "_hip"]], joints[:, J[s2 + "_knee"]]
 
@@ -622,7 +645,9 @@ def _obstacles(ball, radius, joints, J, height, side):
             ab = knee[idx] - hip[idx]
             t = np.clip(np.einsum("ni,ni->n", c - hip[idx], ab) / np.maximum((ab * ab).sum(-1), 1e-9), 0, 1)
             return hip[idx] + ab * t[:, None]
-        obs.append((depth, centre, 0.006, 0.002))
+        def reach(w, idx, hip=hip, knee=knee):
+            return _seg_dist(w, hip[idx], knee[idx]) - thigh_r
+        obs.append((depth, centre, 0.006, 0.002, reach))
     pel, neck = joints[:, J["pelvis"]], joints[:, J["neck"]]
 
     def t_depth(pts, idx):
@@ -632,7 +657,9 @@ def _obstacles(ball, radius, joints, J, height, side):
         ab = neck[idx] - pel[idx]
         t = np.clip(np.einsum("ni,ni->n", c - pel[idx], ab) / np.maximum((ab * ab).sum(-1), 1e-9), 0, 1)
         return pel[idx] + ab * t[:, None]
-    obs.append((t_depth, t_centre, 0.006, 0.002))
+    def t_reach(w, idx):
+        return _seg_dist(w, pel[idx] - 0.05 * (neck[idx] - pel[idx]), neck[idx]) - torso_r
+    obs.append((t_depth, t_centre, 0.006, 0.002, t_reach))
     return obs
 
 
@@ -647,8 +674,15 @@ def _clear_ball(sol, side, rest, bones, curves, ball, radius, hand_mesh, segment
     R = R.copy()
     T, rate = len(R), _CLEAR_TURN_RATE / fps
     F = sol[fore][0]
-    near = np.arange(T)
-    for depth_fn, centre_fn, trigger, target in _obstacles(ball, radius, joints, J, height, side):
+    frames = np.arange(T)
+    # Hand extent per frame (max vertex distance from the wrist). The corrections below only turn the hand about the
+    # wrist, which keeps this distance, so it bounds every round; +1 cm covers float noise.
+    extent = np.linalg.norm(_skin(hand_mesh, _hand_transforms(R, rest, side, bones, curves, frames)), axis=-1).max(axis=1) + 0.01
+    for depth_fn, centre_fn, trigger, target, reach_fn in _obstacles(ball, radius, joints, J, height, side):
+        # Frames where no hand vertex can have positive depth are never `bad`: skip skinning them (same result).
+        near = frames[reach_fn(wrist, frames) < extent]
+        if not len(near):
+            continue
         for _ in range(rounds):
             skin = _skin(hand_mesh, _hand_transforms(R, rest, side, bones, curves, near)) + wrist[near, None]
             d0 = depth_fn(skin, near).max(axis=1)

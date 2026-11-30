@@ -194,6 +194,8 @@ def postprocess_frames(clip_dir: str, force: bool = False) -> bool:
     q = min(int(cfg.get("render", {}).get("jpeg_quality", 90)), 82 if p.get("softness", 1.0) < 0.8 else 100)
     with Image.open(files[0]) as first:
         size = first.size
+    if distortion and "width" in cfg and "height" in cfg:
+        size = (int(cfg["width"]), int(cfg["height"]))  # raw frames may be overscanned; the warp crops them to W x H
     vignette, bug, show_shot = _vignette(size, p["vignette"]), None, cfg.get("render", {}).get("scorebug_shot_clock", False)
     if camera_look and p.get("scorebug") and cfg.get("render", {}).get("scorebug", True) and cfg.get("start") != "pregame_warmup":
         if not cfg.get("display") and cfg.get("score"):

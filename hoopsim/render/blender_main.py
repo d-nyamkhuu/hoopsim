@@ -16,6 +16,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from hoopsim.camera import overscan_margin
 from hoopsim.core.ball_surface import panel_height
 from hoopsim.core.geom import rot_to_quat
 from hoopsim.core.skeleton import J
@@ -24,22 +25,34 @@ from hoopsim.render.bl_dsl import (
     ShaderGraph, add_box, animate, beam, boxes_mesh, eevee_glass_material,
     is_occluder_excluded, material, mesh_object, no_emit_sampling, quad, set_ray_visibility, sphere, tag_far_bg, tube,
 )
-from hoopsim.render.context import RenderContext
+from hoopsim.render.context import RenderContext, smooth_within_shots
 from hoopsim.render.garments import _shoe_material
 from hoopsim.render.hoop_mesh import keyframe_buzzer, led_perimeter, net_cords, net_shape_offsets, square_bars
 from hoopsim.render.human_rig import _CAP_UNDER, build_human
-from hoopsim.render.passes import auto_exposure, id_colors, label_pass, render_id_pass
+from hoopsim.render.passes import auto_exposure, id_alpha_cuts, id_colors, label_frame_range, label_pass, render_id_pass
+
+
+def _overscan(ctx: RenderContext) -> tuple[int, int]:
+    """Pinhole border for --lens-distortion so the barrel warp in post never samples outside the render."""
+    if "dist_coeffs" not in ctx.gt or not np.any(ctx.gt["dist_coeffs"]):
+        return 0, 0
+    return overscan_margin(ctx.gt["cam_K"], ctx.gt["dist_coeffs"], int(ctx.cfg["width"]), int(ctx.cfg["height"]))
 
 
 def _apply_view_scene_settings(ctx: RenderContext) -> None:
     s, rc = bpy.context.scene, ctx.cfg["render"]
-    s.render.resolution_x, s.render.resolution_y = ctx.cfg["width"], ctx.cfg["height"]
+    ctx.overscan = _overscan(ctx)
+    ox, oy = ctx.overscan
+    s.render.resolution_x, s.render.resolution_y = ctx.cfg["width"] + 2 * ox, ctx.cfg["height"] + 2 * oy
+    if ox or oy:
+        ctx.log(f"lens-distortion overscan {ox},{oy} px -> render {s.render.resolution_x}x{s.render.resolution_y} "
+                f"({s.render.resolution_x * s.render.resolution_y / (ctx.cfg['width'] * ctx.cfg['height']):.2f}x pixels)")
     s.frame_start, s.frame_end = ctx.frame_start or 1, ctx.frame_end or ctx.n_frames
     s.view_settings.view_transform = rc.get("view_transform", "AgX")
     try:
         s.view_settings.look = rc.get("look", "None")
-    except TypeError:
-        pass
+    except TypeError as exc:
+        ctx.log(f"look {rc.get('look', 'None')!r} not available ({exc}); keeping {s.view_settings.look!r}")
     s.view_settings.exposure = rc.get("exposure", 0.0)
     s.render.image_settings.quality = rc.get("jpeg_quality", 92)
 
@@ -87,8 +100,8 @@ def setup_render(ctx: RenderContext) -> None:
             if s.eevee.use_raytracing and hasattr(s.eevee, "ray_tracing_options"):
                 try:
                     s.eevee.ray_tracing_options.resolution_scale = "2" if q != "high" else "1"
-                except TypeError:
-                    pass
+                except TypeError as exc:
+                    ctx.log(f"EEVEE ray tracing resolution_scale not set ({exc})")
         if ctx.stage in ("rgb", "rgb_id", "all"):
             import gpu
             gpu.init()
@@ -154,8 +167,8 @@ def setup_render(ctx: RenderContext) -> None:
     r.use_motion_blur, r.motion_blur_shutter = rc.get("motion_blur", True), rc.get("shutter", 0.10)
     try:
         r.motion_blur_position = "CENTER"
-    except Exception:
-        pass
+    except (AttributeError, TypeError, ValueError) as exc:
+        ctx.log(f"motion_blur_position not set ({exc!r})")
     r.use_persistent_data, r.film_transparent, r.threads_mode = True, False, "AUTO"
     r.image_settings.file_format = "JPEG"
 
@@ -546,6 +559,13 @@ def skin_material(name, tex_path, tint, fallback, scalp_color=None, *, quality: 
     return m
 
 
+def _dithered(mat) -> None:
+    try:
+        mat.surface_render_method = "DITHERED"
+    except (AttributeError, TypeError, ValueError) as exc:
+        print(f"[hoopsim] {mat.name}: surface_render_method not set ({exc!r})", flush=True)
+
+
 def card_material(name, tex_path, tint, rough=0.55, strands=False, *, quality: str = "default"):
     sg = ShaderGraph.new(name)
     sg.bsdf.inputs["Roughness"].default_value = rough
@@ -565,10 +585,7 @@ def card_material(name, tex_path, tint, rough=0.55, strands=False, *, quality: s
         sg.link(tex.outputs["Alpha"], sg.bsdf.inputs["Alpha"])
         if strands:
             sg.shadow_transparent(alpha_socket=tex.outputs["Alpha"])
-    try:
-        sg.mat.surface_render_method = "DITHERED"
-    except Exception:
-        pass
+    _dithered(sg.mat)
     return sg.mat
 
 
@@ -589,10 +606,7 @@ def decal_material(path):
     sg.link(tex.outputs["Alpha"], sg.bsdf.inputs["Alpha"])
     sg.bsdf.inputs["Roughness"].default_value = 0.6
     sg.shadow_transparent()
-    try:
-        sg.mat.surface_render_method = "DITHERED"
-    except Exception:
-        pass
+    _dithered(sg.mat)
     return sg.mat
 
 
@@ -670,9 +684,17 @@ def build_camera(ctx: RenderContext, cam=None):
         bpy.context.scene.camera = cam
     else:
         cam_d = cam.data
-    cam_d.sensor_width = float(ctx.gt["cam_sensor"][0])
+    # K is per frame (f_mm, sensor_w): keyframe the sensor too (shots may switch sensors at cuts). With the
+    # lens-distortion overscan the sensor widens with the raster so fx (and the central crop) is unchanged.
+    sensor = np.asarray(ctx.gt["cam_sensor"], float)
+    ox, _ = getattr(ctx, "overscan", None) or (0, 0)
+    if ox:
+        sensor = sensor * ((ctx.cfg["width"] + 2 * ox) / ctx.cfg["width"])
+    cam_d.sensor_width = float(sensor[0])
     animate(cam, loc=ctx.gt["cam_pos"], quat=rot_to_quat(ctx.gt["cam_R_blender"]), cuts=ctx.camera_cuts)
     cam_curves, rc = {("lens", 0): ctx.gt["cam_f"]}, ctx.cfg["render"]
+    if np.any(sensor != sensor[0]):
+        cam_curves[("sensor_width", 0)] = sensor
     if rc.get("dof", True):
         r = np.random.default_rng([int(ctx.cfg.get("seed", 0)), 555])
         cam_d.dof.use_dof = True
@@ -680,7 +702,7 @@ def build_camera(ctx: RenderContext, cam=None):
         f_opts = [2.8, 4.0, 4.0, 5.6, 8.0] if closeup_cam else [8.0, 11.0, 11.0, 16.0]
         cam_d.dof.aperture_fstop = float(rc.get("fstop", r.choice(f_opts)))
         dist = np.linalg.norm(np.asarray(ctx.gt["ball_pos"], float) - np.asarray(ctx.gt["cam_pos"], float), axis=-1)
-        cam_curves[("dof.focus_distance", 0)] = np.maximum(np.convolve(np.pad(dist, 4, mode="edge"), np.ones(9) / 9, mode="valid"), 1.0)
+        cam_curves[("dof.focus_distance", 0)] = np.maximum(smooth_within_shots(dist, ctx.camera_cuts), 1.0)
     else:
         cam_d.dof.use_dof = False
     animate(cam_d, extra=cam_curves, cuts=ctx.camera_cuts, action_name="cam_lens")
@@ -704,6 +726,7 @@ def run(ctx: RenderContext) -> None:
     table = id_colors(people, ball, hoops, floor)
     ctx.log("scene built")
     id_hide = [o for o in bpy.data.objects if is_occluder_excluded(o, ctx.glass)]
+    card_hide, card_cuts = id_alpha_cuts([ob for pe in people for ob in pe["objs"]]) if ctx.stage in ("all", "id", "cpu", "rgb_id") else ([], [])
 
     for vi, view_dir in enumerate(ctx.view_dirs):
         if vi > 0:
@@ -723,13 +746,24 @@ def run(ctx: RenderContext) -> None:
                         image.pack()
             bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ctx.clip_dir, "scene.blend"), relative_remap=False)
         if ctx.stage in ("all", "labels", "cpu"):
-            with open(os.path.join(ctx.clip_dir, "render_labels.json"), "w") as out_f:
-                json.dump(dict(frames=label_pass(ctx, people, ball, hoops), id_colors={k: list(v) for k, v in table.items()}), out_f)
+            frames = label_pass(ctx, people, ball, hoops)
+            f0, f1 = label_frame_range(ctx)
+            out_path = os.path.join(ctx.clip_dir, "render_labels.json")
+            tmp_path = f"{out_path}.{os.getpid()}.tmp"
+            try:
+                with open(tmp_path, "w") as out_f:
+                    # frame_start/frame_end: 0-based half-open range; each record carries its absolute "frame".
+                    json.dump(dict(frames=frames, frame_start=f0, frame_end=f1,
+                                   id_colors={k: list(v) for k, v in table.items()}), out_f)
+                os.replace(tmp_path, out_path)
+            finally:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
             ctx.log("labels done")
         if ctx.stage in ("all", "id", "cpu", "rgb_id"):
             id_dir = os.path.join(ctx.clip_dir, "frames_id")
             os.makedirs(id_dir, exist_ok=True)
-            render_id_pass(id_dir, id_hide)
+            render_id_pass(id_dir, id_hide + card_hide, card_cuts)
             ctx.log("id pass done")
         if ctx.stage in ("all", "rgb", "rgb_id"):
             s = bpy.context.scene

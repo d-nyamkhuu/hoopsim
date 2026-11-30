@@ -21,6 +21,10 @@ ARG BLENDER_SERIES=5.3
 ARG BLENDER_VERSION=5.3.0
 ARG BLENDER_SHA256=dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05
 ARG MPFB_SHA256=c075b3e9b94b8e5556a5f03f4653602d02ea306de08126e8f55ed6dee28a2dad
+ARG MH_SYSTEM_SHA256=b542127a8e25547c7c29c19f2d1d2adb9a664c80396ecd694095dbc8028a0107
+ARG MH_SKINS01_SHA256=7495ab99287053bd19ff1636114e64b608994d9f7437fea6cc75ea387f96dba9
+ARG MH_SKINS02_SHA256=1613f1ef3afca53094511d26620ed7cf1d2dedc29ed3d384d60bdebe250698ae
+ARG MH_HAIR01_SHA256=49445d69848a313ec41a9970f6a0fe4bcf925c9f1c6ef40a76f119c2e07940c9
 
 ENV DEBIAN_FRONTEND=noninteractive \
     BLENDER_SERIES=${BLENDER_SERIES} \
@@ -76,10 +80,12 @@ RUN set -eux; \
     unzip -qo /tmp/mpfb.zip 'data/*' -d /opt/hoopsim/assets/addons/mpfb_src; \
     blender -b --factory-startup -noaudio --command extension install-file -r user_default -e /tmp/mpfb.zip; \
     rm -f /tmp/mpfb.zip; \
-    for p in makehuman_system_assets skins01 skins02 hair01; do \
-        f="${p}_cc0.zip"; \
+    for ps in "makehuman_system_assets:${MH_SYSTEM_SHA256}" "skins01:${MH_SKINS01_SHA256}" \
+              "skins02:${MH_SKINS02_SHA256}" "hair01:${MH_HAIR01_SHA256}"; do \
+        p="${ps%%:*}"; sum="${ps#*:}"; f="${p}_cc0.zip"; \
         curl -fsSL -o "/tmp/$f" "https://files.makehumancommunity.org/asset_packs/$p/$f" \
           || curl -fsSL -o "/tmp/$f" "https://files2.makehumancommunity.org/asset_packs/$p/$f"; \
+        echo "${sum}  /tmp/$f" | sha256sum -c -; \
         unzip -qo "/tmp/$f" -d /opt/hoopsim/assets/mh_data/data; \
         rm -f "/tmp/$f"; \
     done; \

@@ -95,7 +95,7 @@ class Ball:
         self.state, self.dribble_hand = Ball.LOOSE, "r"
         self.holder = self.flight_kind = self.shooter = self.catch_by = self.last_touch = self.shot_info = None
         self.dribble_origin = self.dribble_floor = self.dribble_push = self.dribble_top = self.dribble_release_z = self.dribble_period = None
-        self.dribble_phase = self.behind_pocket = self.dribble_load = 0.0
+        self.dribble_phase = self.behind_pocket = self.dribble_load = self.protect_out = 0.0
         self.request_crossover = self.dribble_cross = self.made_flag = False
         self.quat, self.live = np.array([1.0, 0, 0, 0]), True
 
@@ -122,6 +122,10 @@ class PossessionPlan:
 class Director:
     def __init__(self, rng, weights=None, forced=None, pace=1.0):
         self.rng, self.pace = rng, pace
+        for what, names in (("weights", weights or {}), ("outcomes", forced or [])):
+            if unknown := sorted(set(names) - set(OUTCOMES)):
+                raise ValueError(f"Unknown possession outcome(s) in {what}: {', '.join(map(repr, unknown))}. "
+                                 f"Valid outcomes: {', '.join(OUTCOMES)}")
         self.weights, self.forced = {**OUTCOMES, **(weights or {})}, list(forced or [])
         self.directed_sequence = bool(self.forced)
 
@@ -183,9 +187,12 @@ class Game:
             defense = str(self.tactics_rng.choice(("man", "zone_23", "zone_32", "press"), p=(0.55, 0.20, 0.12, 0.13)))
         self.defense_scheme = "zone_23" if defense == "zone" else defense
         if self.defense_scheme not in ("man", "zone_23", "zone_32", "press"):
-            raise ValueError(f"Unknown defensive scheme {defense!r}")
+            raise ValueError(f"Unknown defensive scheme {defense!r}. Valid schemes: man, zone, zone_23, zone_32, press")
         self.people: list[Person] = []
         self.score, self.shot_clock = [0, 0], court.shot_clock
+        # shot clock: team in control, why it is stopped ("rim": loose after rim contact, "inbound": until the throw-in
+        # is touched), and the shooting team at the rim contact
+        self.shot_clock_team = self.shot_clock_hold = self.shot_clock_rim_team = None
         self.attack_side0 = attack_side0 if attack_side0 is not None else int(rng.choice([-1, 1]))
         self.dead_ball, self.cut_flag, self.oob_check = False, False, True
         self.whistle_t = self.screen_contact = self.script = self.last_pass = self.phase = None
@@ -253,8 +260,22 @@ class Game:
         self.possession = offense
         self.place_refs()
 
+    def ref_spots(self, spots):
+        """`spots` for the first referees; each extra referee stands 1.8 m from the spot it repeats: along the baseline
+        toward the lane or along the sideline toward midcourt when that spot is off the court, else out toward the
+        nearer sideline."""
+        spots, L, W = list(spots), self.c.half_length, self.c.half_width
+        m = len(spots)
+        for i in range(m, len(self.refs) if m else 0):
+            base, k = np.asarray(spots[i % m], float), i // m
+            along = (np.array([0.0, -(np.sign(base[1]) or 1.0)]) if abs(base[0]) > L
+                     else np.array([-(np.sign(base[0]) or 1.0), 0.0]) if abs(base[1]) > W
+                     else np.array([0.0, np.sign(base[1]) or -1.0]))
+            spots.append(base + 1.8 * k * along)
+        return spots
+
     def place_refs_at(self, spots, *, face=None, speed=None, teleport=True):
-        for r, pt in zip(self.refs, spots):
+        for r, pt in zip(self.refs, self.ref_spots(spots)):
             f = -pt if face is None else face
             self.setup_person(r, pt, face=f, speed=speed) if teleport else self.move(r, pt, 1.6 if speed is None else speed, face=f)
 
@@ -275,6 +296,7 @@ class Game:
         b = self.ball
         b.dribble_origin, b.dribble_floor, b.dribble_cross, b.request_crossover = origin, None, False, False
         b.behind_pocket, b.dribble_load, b.dribble_phase, b.dribble_hand = 0.0, 0.0, 0.0, ("l" if p.left_handed else "r")
+        b.protect_out = 0.0
 
     def give_ball(self, p: Person, mode="held", opening_return=0.0):
         b = self.ball
@@ -389,7 +411,7 @@ class Game:
         fwd = np.array([math.cos(p.yaw), math.sin(p.yaw)])
         left, hs = np.array([-fwd[1], fwd[0]]), (1 if b.dribble_hand == "l" else -1)
         b.behind_pocket += np.clip(float(p.act.name == "behind_back") - b.behind_pocket, -2.6 * dt, 2.6 * dt)
-        b.protect_out = getattr(b, "protect_out", 0.0) + np.clip(float(p.act.name == "dribble_protect") - getattr(b, "protect_out", 0.0), -2.6 * dt, 2.6 * dt)
+        b.protect_out += np.clip(float(p.act.name == "dribble_protect") - b.protect_out, -2.6 * dt, 2.6 * dt)
         pocket = 0.28 - 0.43 * smooth(b.behind_pocket)
         lat = 0.24 + 0.12 * smooth(b.protect_out)
         hand_off = fwd * pocket + left * hs * lat
@@ -865,7 +887,6 @@ class Game:
             return None
         src = b.st.pos.copy()
         kind, res = self.plan_dunk_or_shot(src, side, kind, make, miss_type=miss_type, bank=bank)
-        self.shot_clock = self.c.shot_clock
         shot = self.launch_shot(p, src, res["vel"], res["spin"], kind, pts, res["made"], res,
                                 miss_type=res.get("miss_type"), distance=float(np.linalg.norm(p.pos - rim[:2])))
         if fadeaway:
@@ -990,7 +1011,7 @@ class Game:
                 path_start, k = self.step_i, 0
             P, V = path_pos[k:k + horizon], path_vel[k:k + horizon]
             tt = np.arange(len(P)) * self.dt
-            if (chosen is None or rng.random() < 0.02) and (best := self._pick_chaser(P, V, tt, prefer_team, kind, candidates)) is not None:
+            if (chosen is None or rng.random() < _tactics.step_chance(0.02, self.dt)) and (best := self._pick_chaser(P, V, tt, prefer_team, kind, candidates)) is not None:
                 chosen = best
             if spacing is None and candidates is None:
                 landing = P[min(len(P) - 1, round(0.6 / self.dt)), :2]
@@ -1110,7 +1131,7 @@ class Game:
             cross = ((1 if (b.dribble_hand == "l") == (b.dribble_phase >= DRIBBLE_IMPACT) else -1) * math.sin(math.pi * b.dribble_phase) ** 2
                      if (bw is not None and b.dribble_cross) else 0.0)
             set_feet = (hb is p and p.kind == "player" and b.state == Ball.HELD and self.footwork.holder == p.pid
-                        and self.footwork.steps >= 1 and self.footwork.steps + sum(f["swing"] for f in p.anim.feet) >= 2)
+                        and self.footwork.steps >= 1 and self.footwork.steps + sum(f["swing"] for f in (p.anim.feet or ())) >= 2)
             p.anim._help_side = bool(p.help_side)
             p.joints, p.ball_in_hands, p.info = p.anim.update(self.t, dt, p.pos, p.vel, p.yaw, p.act,
                                                               ball_world=bw, neighbors=nearby, crossover=cross, set_feet=set_feet)
@@ -1139,9 +1160,15 @@ class Game:
                     b.made_flag, si = True, b.shot_info
                     self.score[si["team"]] += si["points"]
                     self.event("made", si["team"], si["shooter"], xy=si["xy"], points=si["points"], kind=si["kind"])
+                    if not self.dead_ball:
+                        self.shot_clock_hold = "inbound"
                 elif c.kind in ("rim", "backboard") and c.speed > 0.4:
                     if c.kind == "rim" and b.flight_kind == "shot":
+                        if b.made_flag:
+                            continue    # the made ball brushing the rim from inside / below on its way through the net
                         b.shot_info["rim_contact"] = True
+                        if not self.dead_ball:
+                            self.shot_clock_hold, self.shot_clock_rim_team = "rim", b.shot_info["team"]
                     self.event(f"{c.kind}_hit", None, None, xy=c.pos[:2], speed=float(c.speed))
                 elif c.kind == "floor" and c.speed > 1.0:
                     self.event("floor_bounce", None, None, xy=c.pos[:2], speed=float(c.speed))
@@ -1187,10 +1214,44 @@ class Game:
             b.quat /= np.linalg.norm(b.quat)
         held = b.holder if b.state == Ball.HELD else None
         self.footwork.update(held, foot_contacts(self.people[held]) if held is not None else (), self.step_i)
+        self._update_shot_clock()
         self.t += dt
         if self.start in ("buzzer_beater", "shot_clock_violation") and hasattr(self, "buzzer_deadline"):
             self.shot_clock = max(0., self.buzzer_deadline - self.t)
         self.step_i += 1
+
+    # ------------------------------------------------------------------ shot clock
+    def reset_shot_clock(self, seconds=None, team=None, hold=None):
+        """Set the shot clock (full by default) for `team`; `hold` keeps it stopped (e.g. until a throw-in is touched)."""
+        self.shot_clock = self.c.shot_clock if seconds is None else float(seconds)
+        if team is not None:
+            self.shot_clock_team = team
+        self.shot_clock_hold, self.shot_clock_rim_team = hold, None
+
+    def _update_shot_clock(self):
+        """Reset on a change of control (full) or on regaining control after rim contact (the offensive-rebound reset
+        for the shooting team, full for the other), then count down while the ball is live."""
+        hb = self.holder()
+        if hb is not None and hb.kind == "player":
+            if self.shot_clock_hold == "rim":
+                self.shot_clock = (self.c.offensive_rebound_clock(frontcourt=float(hb.pos[0]) * self.side(hb.team) > 0)
+                                   if hb.team == self.shot_clock_rim_team else self.c.shot_clock)
+                self.shot_clock_team, self.shot_clock_hold, self.shot_clock_rim_team = hb.team, None, None
+            elif hb.team != self.shot_clock_team:
+                self.shot_clock, self.shot_clock_team = self.c.shot_clock, hb.team
+        if self.shot_clock_running():
+            self.shot_clock = max(0.0, self.shot_clock - self.dt)
+
+    def shot_clock_running(self):
+        return (self.shot_clock_hold is None and self.shot_clock_team is not None and not self.dead_ball
+                and self.ball.live and self.phase is None)
+
+    def shot_clock_expired(self):
+        """The clock ran out in live play with no shot in the air (the officiating showcases run their own buzzer)."""
+        b = self.ball
+        return (self.shot_clock <= 0.0 and self.shot_clock_running()
+                and not (b.flight_kind == "shot" and b.state in (Ball.FLIGHT, Ball.LOOSE))
+                and not (self.start in ("buzzer_beater", "shot_clock_violation") and hasattr(self, "buzzer_deadline")))
 
     def whistle(self, kind, team=None, player=None, keep_ball_live=False, **attrs):
         if self.dead_ball:
@@ -1230,5 +1291,6 @@ class Game:
             ball_state=b.state, ball_holder=-1 if b.holder is None or b.state not in (Ball.HELD, Ball.DRIBBLE) else int(b.holder),
             possession=int(self.possession), attack_side=self.side(self.possession), score=tuple(self.score),
             buzzer_remaining=max(0, self.buzzer_deadline - self.t) if hasattr(self, "buzzer_deadline") else None,
+            shot_clock=float(self.shot_clock),
             dead=bool(self.dead_ball), cut=bool(self.cut_flag),
         )

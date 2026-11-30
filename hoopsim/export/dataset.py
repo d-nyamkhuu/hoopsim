@@ -95,7 +95,9 @@ def merge_clips(out_dir, clip_dirs, *, video_only=False):
         cid = sequence_name(cd)
         if os.path.isdir(src := os.path.join(cd, "labels", "mot", cid)):
             os.makedirs(mdir, exist_ok=True)
-            if not os.path.lexists(dst := os.path.join(mdir, cid)):
+            if os.path.lexists(dst := os.path.join(mdir, cid)) and os.path.islink(dst):
+                os.unlink(dst)  # refresh: the clip may have been re-rendered or moved since the last merge
+            if not os.path.lexists(dst):
                 os.symlink(os.path.relpath(src, mdir), dst)
             seqs.append(cid)
     if os.path.isdir(mdir):

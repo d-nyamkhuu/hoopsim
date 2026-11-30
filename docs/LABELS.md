@@ -20,13 +20,14 @@ clip_xxx/
     court_lines/lines_*.png court-line mask (255 = painted line visible on the floor)
     coco/instances_keypoints.json   COCO det + COCO-17 keypoints + RLE masks (+ extra attributes)
     coco/court_keypoints.json       COCO keypoints, single `court` instance, 33 Roboflow landmarks
-    yolo/{detect,pose,court}/       Ultralytics YOLO txt + data.yaml (images/ is a symlink to frames/)
+    yolo/{detect,pose,court}/       Ultralytics YOLO txt + data.yaml (images/ holds per-frame symlinks to frames/)
     mot/<clip_id>/                  MOTChallenge / SportsMOT sequence (gt/gt.txt, gt/gt_ball.txt, seqinfo.ini, img1/)
     tracknet/Label.csv              TrackNet ball labels (Frame,Visibility,X,Y) + ball_extended.csv
     play_by_play.json         event-grounded narration and tactical questions with evidence frames
     events/Labels-v2.json           SoccerNet-style event spotting labels
     events/action_segments_activitynet.json   ActivityNet-style per-player action segments
-    ava/actions.csv + action_list.pbtxt       AVA-style spatio-temporal person actions (5 Hz keyframes)
+    ava/actions.csv + action_list.pbtxt       AVA v2.2 person actions (1 Hz keyframes, integer-second timestamps)
+    ava/actions_5hz.csv                       the same boxes at 5 Hz keyframes (fractional-second timestamps)
     crops/*.jpg + crops.jsonl       player crops for re-ID / jersey-number recognition
 ```
 
@@ -45,7 +46,12 @@ clip_xxx/
 * **Boxes** in `master.jsonl` are `[x0, y0, x1, y1]` in pixels. `bbox_amodal` = projection of the full
   mesh (may extend outside the image); `bbox` = amodal clipped to the image; `bbox_visible` = tight box
   of the visible pixels in the instance mask. COCO uses `bbox_visible` (xywh); MOT uses `bbox` (1-based);
-  YOLO uses `bbox_visible` (normalized centre format).
+  YOLO uses `bbox_visible` (normalized centre format). Rims (and backboards, when opaque) follow the same rule:
+  COCO/YOLO use their `bbox_visible` and skip them in frames where they have no visible pixels. Glass backboards
+  are transparent in the ID pass, so they carry no `visible_pixels` and keep their clipped amodal `bbox`.
+* **MOT classes**: players are class 1 (pedestrian); referees are class 2, a MOT17/TrackEval *distractor* class,
+  so evaluating with TrackEval neither requires nor penalises referee tracks (SportsMOT annotates players only).
+  To evaluate referee tracking too, rewrite column 8 from 2 to 1.
 * **Frames**: 0-based indices everywhere except file names (`rgb_0001.jpg` is frame 0) and MOT
   (`frame` column is 1-based as in MOTChallenge).
 * **Labels are taken at the shutter centre** (motion blur is centred on the frame time).
@@ -105,7 +111,8 @@ visibility uses a 4 cm self-occlusion tolerance (a far-side ear/eye is marked 1)
 centres (inside the body), matching how COCO annotators place shoulder/hip/knee points closely but not exactly.
 
 **Ball**: `xyz` (m), `velocity`, `uv` (projected centre), `radius_px`, `depth_m`, `in_frame`,
-`visible_fraction` (visible ID-mask pixels / projected disc area), `visibility` (TrackNetV3 binary),
+`visible_fraction` (visible ID-mask pixels / projected disc area), `visibility` (TrackNetV3 binary; 1 only
+when the ball centre is inside the image, since TrackNet labels the centre),
 `tracknet_vc` (0 out of frame, 1 clearly visible, 2 hard: <50 % visible or blur streak > 2.5 radii or
 radius < 2 px, 3 occluded < 10 % visible), `blur_px` (streak length during the exposure), `state`, `holder`.
 
@@ -119,8 +126,9 @@ radius < 2 px, 3 occluded < 10 % visible), `blur_px` (streak length during the e
 court_kp_roboflow33_names`, coordinates in `court_kp_roboflow33_xyz`), computed from rulebook geometry
 of the clip's court (NBA/WNBA/NCAA/FIBA), line centre-line intersections. Indices 6/26 are the floor
 points below the basket centres. Roboflow's y=0 sideline is mapped to our near sideline (−y); flip
-`flip_idx` is in `data.yaml`. Visibility: 2 = floor visible at that pixel, 1 = covered by a person/ball,
-0 = outside the image.
+`flip_idx` is in `data.yaml`. Visibility: 2 = floor visible at that pixel, 1 = covered (by a person, the ball,
+a hoop, unlabelled scenery such as benches, or the scorebug), 0 = outside the image. Raised extended landmarks
+(rim centres, backboard corners) are 1 only when a person or the ball covers them.
 
 ## Events (`Labels-v2.json`, also `clip.json: events`)
 

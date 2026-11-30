@@ -18,6 +18,7 @@ _CLIP_OUTPUTS = {
     "scene.blend", "scene.blend1", "video.mp4", "overlay.mp4", "blender.log", "blender_rgb.log",
     "blender_cpu.log", "_overlay", "_meter.png",
 }
+_CLIP_OUTPUT_PREFIXES = ("_meter_", "render_labels.json.")  # per-process temp files (`_meter_<pid>.png`, `*.<pid>.tmp`)
 _PER_FRAME_SCENE_KEYS = (
     "action_labels", "loco_labels", "ball_state", "camera_kind_per_frame",
     "score", "display", "buzzer_remaining",
@@ -75,7 +76,8 @@ def staged_clip(out_dir: str | os.PathLike):
             dest.rename(backup)
             try:
                 for entry in backup.iterdir():
-                    if entry.name not in _CLIP_OUTPUTS and not (old_multiview and entry.name in ("views", "multiview.json")):
+                    if (entry.name not in _CLIP_OUTPUTS and not entry.name.startswith(_CLIP_OUTPUT_PREFIXES)
+                            and not (old_multiview and entry.name in ("views", "multiview.json"))):
                         entry.rename(stage / entry.name)
                         preserved.append(entry.name)
                 stage.rename(dest)

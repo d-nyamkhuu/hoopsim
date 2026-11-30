@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+import multiprocessing
 import os
+import queue
 import subprocess
+import threading
 import time
 
 
@@ -30,28 +33,42 @@ def parse_gpus(gpus: str | list | tuple | None) -> list[str]:
     return [str(g).strip() for g in gpus if str(g).strip()]
 
 
-def _run_one_worker(args: tuple) -> tuple[str, str | None]:
-    cfg, out_dir, gpu_id, retries = args
-    os.environ.setdefault("HOOPSIM_BLENDER_DAEMON", "1")
-    if gpu_id is not None:
-        os.environ["CUDA_VISIBLE_DEVICES"] = gpu_id
-        os.environ["EGL_VISIBLE_DEVICES"] = gpu_id
-        os.environ["HIP_VISIBLE_DEVICES"] = gpu_id
-        os.environ["HOOPSIM_DEVICE"] = "gpu"
+_WORKER = threading.local()  # per worker thread/process: env overrides of the GPU it is bound to
+
+
+def _gpu_env(gpu_id: str | None) -> dict[str, str]:
+    if gpu_id is None:
+        return {}
+    return {"CUDA_VISIBLE_DEVICES": gpu_id, "EGL_VISIBLE_DEVICES": gpu_id, "HIP_VISIBLE_DEVICES": gpu_id,
+            "HOOPSIM_DEVICE": "gpu"}
+
+
+def _init_worker(gpu_queue) -> None:
+    """Bind this worker (process or thread) to one GPU for its whole lifetime."""
+    gpu_id = gpu_queue.get() if gpu_queue is not None else None
+    _WORKER.env = {"HOOPSIM_BLENDER_DAEMON": os.environ.get("HOOPSIM_BLENDER_DAEMON", "1"), **_gpu_env(gpu_id)}
+    _WORKER.gpu = gpu_id
+
+
+def _run_one_worker(args: tuple) -> tuple[str, str | None, str | None]:
+    cfg, out_dir, retries = args
     from ..pipeline import generate_clip
     from ..sim.events import EventNotFound
 
+    env, gpu_id = getattr(_WORKER, "env", {}), getattr(_WORKER, "gpu", None)
     for attempt in range(retries + 1):
         try:
-            generate_clip(cfg, out_dir, progress=lambda *_a, **_k: None)
-            return out_dir, None
-        except (EventNotFound, ValueError) as exc:
-            return out_dir, str(exc)
+            generate_clip(cfg, out_dir, progress=lambda *_a, **_k: None, env=env)
+            return out_dir, None, gpu_id
+        except EventNotFound as exc:
+            return out_dir, f"EventNotFound: {exc}", gpu_id
+        except ValueError as exc:
+            return out_dir, str(exc), gpu_id
         except Exception as exc:  # noqa: BLE001
             if attempt >= retries:
-                return out_dir, str(exc)
+                return out_dir, str(exc), gpu_id
             time.sleep(min(10.0, 1.5 * (attempt + 1)))
-    return out_dir, "unknown error"
+    return out_dir, "unknown error", gpu_id
 
 
 class LocalBackend:
@@ -82,7 +99,10 @@ class LocalBackend:
                             generate_clip(cfg, out_dir, progress=progress)
                             err = None
                             break
-                        except (EventNotFound, ValueError) as exc:
+                        except EventNotFound as exc:
+                            err = f"EventNotFound: {exc}"
+                            break
+                        except ValueError as exc:
                             err = str(exc)
                             break
                         except Exception as exc:  # noqa: BLE001
@@ -105,20 +125,25 @@ class LocalBackend:
         else:
             progress(f"[hoopsim/local] launching {self.workers} parallel worker(s) for {len(jobs)} clip(s)")
 
-        pool_cls = ThreadPoolExecutor if self.use_threads else ProcessPoolExecutor
-        tasks = [
-            (cfg, out_dir, self.gpu_ids[i % len(self.gpu_ids)] if self.gpu_ids else None, self.retries)
-            for i, (cfg, out_dir) in enumerate(jobs)
-        ]
+        # Each worker binds to one GPU for life (worker w -> gpu w % n), so jobs never double up on a GPU while
+        # another idles, and each worker keeps at most one warm Blender daemon.
+        gpu_queue = None
+        if self.gpu_ids:
+            gpu_queue = queue.Queue() if self.use_threads else multiprocessing.get_context().Queue()
+            for w in range(self.workers):
+                gpu_queue.put(self.gpu_ids[w % len(self.gpu_ids)])
+        pool = (ThreadPoolExecutor if self.use_threads else ProcessPoolExecutor)(
+            max_workers=self.workers, initializer=_init_worker, initargs=(gpu_queue,))
         by_dir: dict[str, str | None] = {}
-        with pool_cls(max_workers=self.workers) as pool:
-            futs = {pool.submit(_run_one_worker, t): (t[0].seed, t[1], t[2]) for t in tasks}
+        with pool:
+            futs = {pool.submit(_run_one_worker, (cfg, out_dir, self.retries)): (cfg.seed, out_dir) for cfg, out_dir in jobs}
             done = 0
             for fut in as_completed(futs):
-                seed, out_dir, gpu_id = futs[fut]
+                seed, out_dir = futs[fut]
                 done += 1
+                gpu_id = None
                 try:
-                    _, err = fut.result()
+                    _, err, gpu_id = fut.result()
                 except Exception as exc:  # noqa: BLE001
                     err = str(exc)
                 by_dir[out_dir] = err

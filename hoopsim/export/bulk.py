@@ -105,13 +105,18 @@ def parse_splits(spec: str | dict | None) -> dict[str, tuple[int, int]] | None:
             name, rng_s = part.split("=", 1)
             s0, cnt = rng_s.split(":", 1)
             out[name.strip()] = (int(s0.strip()), int(cnt.strip()))
-    if not out or any(cnt <= 0 for _, cnt in out.values()):
-        raise ValueError(f"Split counts must be positive: {spec!r}")
-    ranges = sorted((s0, s0 + cnt, name) for name, (s0, cnt) in out.items())
-    for (a0, a1, na), (b0, _, nb) in zip(ranges, ranges[1:]):
+    check_split_ranges(out)
+    return out
+
+
+def check_split_ranges(splits: dict[str, tuple[int, int]]) -> None:
+    """Reject empty splits and overlapping seed ranges (identical clips would leak across splits)."""
+    if not splits or any(int(cnt) <= 0 for _, cnt in splits.values()):
+        raise ValueError(f"Split counts must be positive: {splits!r}")
+    ranges = sorted((int(s0), int(s0) + int(cnt), name) for name, (s0, cnt) in splits.items())
+    for (_, a1, na), (b0, _, nb) in zip(ranges, ranges[1:]):
         if a1 > b0:
             raise ValueError(f"Splits {na!r} and {nb!r} overlap in seed range")
-    return out
 
 
 def allocate_counts(n: int, weights: dict[str, float], *, allow_remainder: bool = False) -> dict[str, int]:
@@ -192,7 +197,19 @@ class BulkSpec:
             raise ValueError("BulkSpec requires one of `hours`, `n_clips`, or `splits`")
         if self.shard_size < 1:
             raise ValueError("shard_size must be >= 1")
+        if self.splits is not None:
+            check_split_ranges(self.splits)
+        else:
+            counts = allocate_counts(int(self._total_clips()), self.split_ratios)
+            if counts and max(counts.values()) > self.split_seed_stride:
+                raise ValueError(f"A split needs {max(counts.values())} seeds but split_seed_stride is "
+                                 f"{self.split_seed_stride}; splits would overlap. Raise split_seed_stride.")
         resolve_formats(self.tasks, self.formats)
+
+    def _total_clips(self) -> int:
+        if self.n_clips is not None:
+            return self.n_clips
+        return math.ceil(self.hours * 3600.0 / (self.base.duration * max(1, len(self.base.cameras or ()))))
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -216,13 +233,11 @@ def plan_bulk(spec: BulkSpec) -> list[dict]:
     spec.validate()
     formats, video_only = resolve_formats(spec.tasks, spec.formats)
     base = replace(spec.base, formats=formats, video_only=spec.base.video_only or video_only)
-    n_views = max(1, len(base.cameras or ()))
 
     if spec.splits is not None:
         schedule = [(name, s0, cnt) for name, (s0, cnt) in spec.splits.items()]
     else:
-        total = spec.n_clips if spec.n_clips is not None else math.ceil(spec.hours * 3600.0 / (base.duration * n_views))
-        counts = allocate_counts(int(total), spec.split_ratios)
+        counts = allocate_counts(int(spec._total_clips()), spec.split_ratios)
         schedule = [(name, spec.seed0 + i * spec.split_seed_stride, cnt)
                     for i, (name, cnt) in enumerate(counts.items()) if cnt > 0]
 
@@ -307,8 +322,12 @@ def _write_jsonl_atomic(path: Path, rows: list[dict]) -> None:
     os.replace(tmp, path)
 
 
-def _merge_coco_shard(out_dir: Path, shard_path: Path, clip_views: list[str], name: str) -> bool:
-    merged, img_off, ann_off = None, 0, 0
+def _merge_coco_shard(out_dir: Path, shard_path: Path, clip_views: list[str], name: str,
+                      img_off: int = 0, ann_off: int = 0) -> tuple[bool, int, int]:
+    """Merge per-clip COCO files into one shard, offsetting ids by `img_off` / `ann_off`.
+
+    Returns `(written, img_off, ann_off)` advanced past this shard, so ids stay unique across all shards of a split."""
+    merged = None
     for cd in clip_views:
         p = Path(cd) / "labels" / "coco" / name
         if not p.is_file():
@@ -320,11 +339,25 @@ def _merge_coco_shard(out_dir: Path, shard_path: Path, clip_views: list[str], na
         merged["annotations"].extend(dict(a, id=a["id"] + ann_off, image_id=idmap[a["image_id"]]) for a in js["annotations"])
         img_off += max((im["id"] for im in js["images"]), default=0)
         ann_off += max((a["id"] for a in js["annotations"]), default=0)
+        del js
     if merged is None:
-        return False
+        return False, img_off, ann_off
     shard_path.parent.mkdir(parents=True, exist_ok=True)
-    shard_path.write_text(json.dumps(merged))
-    return True
+    tmp = shard_path.with_suffix(shard_path.suffix + ".tmp")
+    tmp.write_text(json.dumps(merged))
+    os.replace(tmp, shard_path)
+    return True, img_off, ann_off
+
+
+def _yolo_yaml(base_yaml: str | None, entries: dict[str, list[str]]) -> str:
+    """Ultralytics data.yaml with `train`/`val`(/`test`) lists. No `path:` key: Ultralytics then resolves entries
+    against the YAML's own folder (a relative `path:` would resolve against the working directory)."""
+    lines = [ln for ln in (base_yaml or "").splitlines() if not ln.startswith(("path:", "train:", "val:", "test:", "  - "))]
+    out = []
+    for key in ("train", "val", "test"):
+        if entries.get(key):
+            out.append(f"{key}:\n" + "".join(f"  - {d}\n" for d in entries[key]))
+    return "".join(out) + "\n".join(lines) + "\n"
 
 
 def _seq_id(folder: str, split: str) -> str:
@@ -385,8 +418,15 @@ def export_shards(out_dir: str | Path, manifest_rows: list[dict], *, shard_size:
 
     summary: dict[str, dict] = {}
     fmt_set = set(formats)
+    all_yolo: dict[str, dict[str, list[str]]] = {"detect": {}, "pose": {}, "court": {}}
+    all_yolo_yaml: dict[str, str | None] = {"detect": None, "pose": None, "court": None}
     for split, items in by_split.items():
         sroot = root / "splits" / split
+        # Shard membership depends on which clips are complete, so a resumed run re-shards from scratch: stale
+        # shards from an earlier run would otherwise repeat clips that moved to another shard.
+        for sub in ("coco", "yolo", "mot", "webdataset"):
+            if (sroot / sub).is_dir():
+                shutil.rmtree(sroot / sub)
         sroot.mkdir(parents=True, exist_ok=True)
         index_rows = [
             dict(
@@ -409,6 +449,7 @@ def export_shards(out_dir: str | Path, manifest_rows: list[dict], *, shard_size:
         yolo_shards: dict[str, list[str]] = {"detect": [], "pose": [], "court": []}
         yolo_yaml: dict[str, str | None] = {"detect": None, "pose": None, "court": None}
         wds_shards: list[str] = []
+        coco_off = {name: (0, 0) for name in coco_shards}
 
         for si in range(n_shards):
             chunk = items[si * shard_size:(si + 1) * shard_size]
@@ -416,7 +457,8 @@ def export_shards(out_dir: str | Path, manifest_rows: list[dict], *, shard_size:
             if not video_only and "coco" in fmt_set:
                 for name in ("instances_keypoints.json", "court_keypoints.json"):
                     sp = sroot / "coco" / f"{name[:-5]}_shard_{si:04d}.json"
-                    if _merge_coco_shard(root, sp, cdirs, name):
+                    ok, *coco_off[name] = _merge_coco_shard(root, sp, cdirs, name, *coco_off[name])
+                    if ok:
                         coco_shards[name].append(os.path.relpath(sp, root))
             if not video_only and "yolo" in fmt_set:
                 for sub in ("detect", "pose", "court"):
@@ -453,10 +495,10 @@ def export_shards(out_dir: str | Path, manifest_rows: list[dict], *, shard_size:
         if not video_only and "yolo" in fmt_set:
             for sub, dirs in yolo_shards.items():
                 if dirs:
-                    base_yaml = yolo_yaml[sub] or ""
-                    lines = [ln for ln in base_yaml.splitlines() if not ln.startswith(("path:", "train:", "val:"))]
-                    header = f"path: .\ntrain:\n" + "\n".join(f"  - {d}" for d in dirs) + "\n"
-                    (sroot / "yolo" / sub / "data.yaml").write_text(header + "\n".join(lines) + "\n")
+                    # Per-split YAML (val mirrors train so Ultralytics accepts it); the cross-split YAML is below.
+                    (sroot / "yolo" / sub / "data.yaml").write_text(_yolo_yaml(yolo_yaml[sub], dict(train=dirs, val=dirs)))
+                    all_yolo[sub][split] = [os.path.relpath(sroot / "yolo" / sub / d, root / "splits") for d in dirs]
+                    all_yolo_yaml[sub] = all_yolo_yaml[sub] or yolo_yaml[sub]
         if not video_only and "mot" in fmt_set:
             mdir, seqs = sroot / "mot" / split, []
             for cd, row in items:
@@ -482,6 +524,12 @@ def export_shards(out_dir: str | Path, manifest_rows: list[dict], *, shard_size:
             yolo_shards={k: len(v) for k, v in yolo_shards.items() if v},
             webdataset_shards=len(wds_shards),
         )
+    # Dataset-level YAML per YOLO task (splits/yolo_<task>.yaml) wiring train/val/test splits together.
+    for sub, per_split in all_yolo.items():
+        if per_split.get("train"):
+            entries = dict(train=per_split["train"], val=per_split.get("val") or per_split["train"],
+                           test=per_split.get("test") or [])
+            (root / "splits" / f"yolo_{sub}.yaml").write_text(_yolo_yaml(all_yolo_yaml[sub], entries))
     return summary
 
 
@@ -525,6 +573,16 @@ def run_bulk(spec: BulkSpec, *, backend: str = "local", backend_opts: dict | Non
             opts.setdefault("retries", spec.retries)
             runner = backend if hasattr(backend, "run_clips") else get_backend(backend, **opts)
             results = runner.run_clips([(cfg, cdir) for _, cfg, cdir in pending], progress=progress)
+            # A stratified rare-event clip whose candidate search ran dry would silently shrink its event quota:
+            # retry those once with a 4x deeper search (a matched clip is identical whatever the attempt budget).
+            starved = [(i, replace(cfg, max_event_attempts=cfg.max_event_attempts * 4))
+                       for i, ((_, cfg, _), (_, err)) in enumerate(zip(pending, results))
+                       if err is not None and err.startswith("EventNotFound") and cfg.required_event]
+            if starved:
+                progress(f"[hoopsim/bulk] retrying {len(starved)} rare-event clip(s) with a deeper candidate search")
+                retry = runner.run_clips([(cfg, pending[i][2]) for i, cfg in starved], progress=progress)
+                for (i, _), res in zip(starved, retry):
+                    results[i] = res
             fail_path = root / "failures.jsonl"
             for (row, _, _), (cdir, err) in zip(pending, results):
                 if err is not None:

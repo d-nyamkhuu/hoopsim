@@ -216,7 +216,7 @@ def _gn_crowd_tree(protos: dict[str, list]):
         return None, {}
     ng_name = "HoopsimCrowdInstancer"
     col_name = "_hoopsim_crowd_protos"
-    id_map = {id(me): i for i, me in enumerate(all_meshes)}
+    id_map = {me.as_pointer(): i for i, me in enumerate(all_meshes)}
     if (ng := bpy.data.node_groups.get(ng_name)) is not None and bpy.data.collections.get(col_name) is not None:
         return ng, id_map
     pcol = bpy.data.collections.new(col_name)
@@ -271,7 +271,7 @@ def _spawn_gn_instances(col, protos, pos, yaw, rng, *, kind="sit", stand_frac=0.
         pts[k] = (pos[k, 0], pos[k, 1], pos[k, 2] - me["sole_z"] * s)
         rots[k, 2] = float(yaw[k] + turn)
         scales[k] = (s, s, s)
-        pidx[k] = id_map[id(me)]
+        pidx[k] = id_map[me.as_pointer()]
     me = bpy.data.meshes.new(f"{tag}_pts")
     me.vertices.add(n)
     me.vertices.foreach_set("co", pts.ravel())

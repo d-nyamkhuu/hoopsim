@@ -56,7 +56,7 @@ def verify_clip(clip_dir: str | os.PathLike, *, redraw_frame: int | None = None,
             m = coco.annToMask(a)
             nmask += 1
             ys, xs = np.nonzero(m)
-            if len(xs) and a["category_id"] in (1, 2):
+            if len(xs) and a["category_id"] in (1, 2, 3):
                 if xs.min() < x - 1 or xs.max() > x + w + 1 or ys.min() < y - 1 or ys.max() > y + h + 1:
                     rep.fail(f"mask outside bbox ann {aid}")
                     break
@@ -64,7 +64,8 @@ def verify_clip(clip_dir: str | os.PathLike, *, redraw_frame: int | None = None,
                     ref = np.zeros((H, W), dtype=bool)
                     ref[int(y):int(y + h), int(x):int(x + w)] = True
                 else:
-                    ref = np.array(Image.open(os.path.join(lab, "masks", f"inst_{a['image_id']:04d}.png"))) == a["track_id"] + 1
+                    value = 200 if a["category_id"] == 3 else a["track_id"] + 1  # ball = INST_VALUES["ball"]
+                    ref = np.array(Image.open(os.path.join(lab, "masks", f"inst_{a['image_id']:04d}.png"))) == value
                 if (ref != m.astype(bool)).sum() == 0:
                     nmask_ok += 1
                 else:
@@ -78,7 +79,31 @@ def verify_clip(clip_dir: str | os.PathLike, *, redraw_frame: int | None = None,
     rep.summary["coco_masks_exact"] = f"{nmask_ok}/{nmask}"
     rep.summary["coco_court_anns"] = len(COCO(os.path.join(lab, "coco", "court_keypoints.json")).anns)
 
+    # Amodal boxes come from the mesh, visible boxes from the ID mask: for an unoccluded, untruncated person they
+    # must agree up to a few pixels. A large excess means stray geometry is leaking into bbox / MOT / AVA boxes.
+    n_tight = n_bloated = 0
+    with open(os.path.join(lab, "master.jsonl")) as mf:
+        for line in mf:
+            for o in json.loads(line)["objects"]:
+                if not o["in_view"] or "bbox_visible" not in o or o["occlusion"] > 0.02 or o["truncation"] > 0.02:
+                    continue
+                b, v = o["bbox"], o["bbox_visible"]
+                tol_x, tol_y = max(6.0, 0.15 * (v[2] - v[0])), max(6.0, 0.15 * (v[3] - v[1]))
+                n_tight += 1
+                if v[0] - b[0] > tol_x or b[2] - v[2] > tol_x or v[1] - b[1] > tol_y or b[3] - v[3] > tol_y:
+                    n_bloated += 1
+    rep.summary["amodal_vs_visible"] = f"{n_tight - n_bloated}/{n_tight}"
+    if n_tight and n_bloated > max(2, 0.02 * n_tight):
+        rep.fail(f"{n_bloated}/{n_tight} unoccluded person boxes are much larger than their visible pixels")
+
     ydir = os.path.join(lab, "yolo")
+    for sub in ("detect", "pose", "court"):
+        if os.path.islink(os.path.join(ydir, sub, "images")):
+            rep.fail(f"yolo {sub}/images is a directory symlink (Ultralytics resolves it and loses /images/)")
+        yaml_txt = Path(ydir, sub, "data.yaml").read_text()
+        keys = {ln.split(":", 1)[0] for ln in yaml_txt.splitlines() if ":" in ln and not ln.startswith(" ")}
+        if not {"train", "val"} <= keys or "path" in keys:
+            rep.fail(f"yolo {sub}/data.yaml needs train+val keys and no relative path: key")
     if any(not f.startswith("rgb_") for f in os.listdir(os.path.join(ydir, "detect", "images")) if f.endswith((".jpg", ".png"))):
         rep.fail("non-rgb images inside YOLO images dir")
     for sub, ncol in (("detect", 5), ("pose", 5 + 17 * 3), ("court", 5 + 33 * 3)):
@@ -99,12 +124,23 @@ def verify_clip(clip_dir: str | os.PathLike, *, redraw_frame: int | None = None,
         rep.fail("seqinfo mismatch")
     if len(os.listdir(os.path.join(mot, "img1"))) != T:
         rep.fail("MOT img1 count")
+    if len(gt) and ((gt[:, 4] <= 0).any() or (gt[:, 5] <= 0).any() or (gt[:, 2] < 0.5).any() or (gt[:, 3] < 0.5).any()
+                    or (gt[:, 2] - 1 + gt[:, 4] > W + 0.5).any() or (gt[:, 3] - 1 + gt[:, 5] > H + 0.5).any()):
+        rep.fail("MOT box outside the image or empty")
     rep.summary["mot_rows"] = len(gt)
 
     tn = Path(lab, "tracknet", "Label.csv").read_text().strip().splitlines()
     if tn[0] != "Frame,Visibility,X,Y" or len(tn) != T + 1:
         rep.fail("tracknet csv header/length")
     rep.summary["tracknet_visible"] = sum(1 for r in tn[1:] if r.split(",")[1] == "1")
+    if any(not (0 <= float(c[2]) < W and 0 <= float(c[3]) < H) for c in (r.split(",") for r in tn[1:]) if c[1] == "1"):
+        rep.fail("tracknet visible ball centre outside the image")
+    if os.path.isfile(ava_p := os.path.join(lab, "ava", "actions.csv")):
+        for row in Path(ava_p).read_text().split():
+            c = row.split(",")
+            if not c[1].isdigit() or not all(0 <= float(v) <= 1 for v in c[2:6]):
+                rep.fail(f"ava row needs an integer timestamp and normalised box: {row}")
+                break
     rep.summary["events"] = len(json.loads(Path(lab, "events", "Labels-v2.json").read_text())["annotations"])
 
     if redraw:

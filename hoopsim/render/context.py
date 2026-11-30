@@ -12,6 +12,26 @@ from hoopsim.core.court import CourtSpec, get_court
 from hoopsim.core.paths import ROOT
 
 
+# Stages understood by `blender_main.run`; anything else would build the scene, render nothing and exit 0.
+STAGES = ("all", "rgb", "id", "labels", "cpu", "rgb_id")
+
+
+def validate_stage(stage: str) -> str:
+    if stage not in STAGES:
+        raise ValueError(f"unknown render stage {stage!r}; expected one of {', '.join(STAGES)}")
+    return stage
+
+
+def smooth_within_shots(x, cuts, k: int = 9) -> np.ndarray:
+    """Edge-padded k-tap box filter applied separately to each shot (never averages across a camera cut)."""
+    x, out, h = np.asarray(x, float), np.empty(len(x)), k // 2
+    bounds = [0, *sorted(c for c in cuts if 0 < c < len(x)), len(x)]
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        if b > a:
+            out[a:b] = np.convolve(np.pad(x[a:b], h, mode="edge"), np.ones(k) / k, mode="valid")
+    return out
+
+
 def _compute_cuts(gt) -> tuple[list[int], list[int], list[int]]:
     game_cuts = sorted(set(np.flatnonzero(gt["cut"])) - {0})
     camera_cuts = sorted(set(np.flatnonzero(np.diff(np.asarray(gt["cam_shot"])) != 0) + 1) | set(game_cuts))
@@ -35,12 +55,17 @@ class RenderContext:
     frame_start: int | None = None
     frame_end: int | None = None
     glass: set[str] = field(default_factory=set)
+    overscan: tuple[int, int] = (0, 0)  # lens-distortion render border (px each side), set per view by blender_main
     root: str = ROOT
     t0: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        validate_stage(self.stage)
 
     @classmethod
     def from_dir(cls, clip_dir: str, *, stage: str = "all", view_dirs: list[str] | None = None,
                  frame_start: int | None = None, frame_end: int | None = None, root: str = ROOT) -> "RenderContext":
+        validate_stage(stage)
         views = [os.path.abspath(v) for v in view_dirs] if view_dirs else [os.path.abspath(clip_dir)]
         clip = views[0]
         with open(os.path.join(clip, "scene.json")) as fh:

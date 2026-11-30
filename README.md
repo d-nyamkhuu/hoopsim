@@ -91,7 +91,7 @@ Every labeled clip writes a canonical per-frame [`labels/master.jsonl`](docs/LAB
 | **Court Keypoints & Camera Calibration** | `labels/coco/court_keypoints.json`<br/>`labels/yolo/court/` · `labels/camera/cameras.json` | **33 Roboflow court landmarks** + **57 extended 3D landmarks** (rims & backboard corners), per-frame `K, R, t`, radial `dist_coeffs`, and `H_floor_to_image` homography. |
 | **Pixel Masks (Instances & Court Lines)** | `labels/masks/inst_*.png`<br/>`labels/court_lines/lines_*.png` | `uint8` instance masks (`track_id+1`, ball `200`, rims `210/211`, boards `212/213`, floor `250`) and binary visible painted court-line masks (`255`). |
 | **High-Speed Ball Tracking** | `labels/tracknet/Label.csv`<br/>`labels/tracknet/ball_extended.csv` | **TrackNetV3** `(Frame, Visibility, X, Y)` plus 3D position, pixel radius, visible fraction, `tracknet_vc` difficulty (`0–3`), and exposure motion-blur streak length. |
-| **Event Spotting & Action Recognition** | `labels/events/Labels-v2.json`<br/>`labels/events/action_segments_activitynet.json`<br/>`labels/ava/actions.csv` | **SoccerNet-v2** timestamps with tactical/biomechanical attributes (`release_speed_mps`, `entry_angle_deg`, `hand_ball_distance`), **ActivityNet** temporal segments, and **AVA** 5 Hz person-action boxes. |
+| **Event Spotting & Action Recognition** | `labels/events/Labels-v2.json`<br/>`labels/events/action_segments_activitynet.json`<br/>`labels/ava/actions.csv` | **SoccerNet-v2** timestamps with tactical/biomechanical attributes (`release_speed_mps`, `entry_angle_deg`, `hand_ball_distance`), **ActivityNet** temporal segments, and **AVA** person-action boxes (1 Hz AVA v2.2 `actions.csv` + 5 Hz `actions_5hz.csv`). |
 | **Player Re-ID, Jersey OCR & Tactical QA** | `labels/crops/*.jpg` + `crops.jsonl`<br/>`labels/play_by_play.json` | Tightly cropped player patches with `jersey_number`, `jersey_side`, readability flag (`jersey_visible`), matchup edges (`guarding`, `screening`, `contesting`, `passing`), and grounded Q&A pairs. |
 
 ### Synchronized Multi-Camera Views
@@ -121,7 +121,7 @@ clip_000/
     ├── mot/<clip_id>/                       # MOTChallenge / SportsMOT gt.txt, gt_ball.txt & seqinfo.ini
     ├── tracknet/{Label,ball_extended}.csv   # TrackNet ball coordinates, occlusion & blur streak metrics
     ├── events/{Labels-v2,action_segments_activitynet}.json
-    ├── ava/{actions.csv,action_list.pbtxt}  # AVA spatio-temporal atomic actions
+    ├── ava/{actions.csv,actions_5hz.csv,action_list.pbtxt}  # AVA atomic actions (1 Hz standard + 5 Hz)
     ├── crops/*.jpg + crops.jsonl            # Player Re-ID & jersey-number recognition crops
     └── play_by_play.json                    # Event-grounded play-by-play narration & tactical VQA
 ```
@@ -170,7 +170,13 @@ docker run --rm --gpus all -e HOOPSIM_DEVICE=gpu \
 docker build -f docker/Dockerfile -t hoopsim .
 ```
 
-### Option 2: Local Installation (Linux / macOS / WSL2)
+The `5.3.0` tag moves only with releases; `latest` and `sha-<commit>` track `main`. The container runs as root, so files it writes into a mounted folder are root-owned; `docker run -u "$(id -u):$(id -g)" -e HOME=/tmp ...` writes them as your user instead.
+
+### Option 2: Google Colab GPU (L4 recommended)
+
+`bash tools/colab/setup.sh` turns a Colab GPU VM into a hoopsim renderer (Blender 5.3, MPFB, MakeHuman packs, and the NVIDIA EGL/Vulkan registration EEVEE needs there). On an L4, `hoopsim bulk ... --gpus 0 --workers 3` renders about 2× more clips per hour than one clip at a time. See **[docs/COLAB.md](docs/COLAB.md)** for measured timings and speed tips.
+
+### Option 3: Local Installation (Linux / macOS / WSL2)
 
 * **Python 3.13+** (`uv` recommended) and `ffmpeg` on `PATH`.
 * **Blender 5.3** installed locally (optional if you only run engine-only `hoopsim simulate`). On Apple Silicon macOS, install native Blender 5.3 and point `HOOPSIM_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender` for native Metal GPU rendering.
@@ -274,9 +280,13 @@ python -m hoopsim bulk \
 # Dry-run first to inspect manifest.jsonl and exact split/mix counts without rendering
 python -m hoopsim bulk --out datasets/hoops_10h --hours 10 --env-mix arena=0.5,gym=0.3,outdoor=0.2 --dry-run
 
-# Or drive from a version-controlled JSON recipe (re-run safely anytime—resume is ON by default)
+# Or drive from a version-controlled JSON recipe (re-run safely anytime—resume is ON by default).
+# Flags typed next to --spec override the recipe; everything else comes from the recipe.
 python -m hoopsim bulk --out datasets/hoops_10h --spec recipe.json --gpus auto
 ```
+
+> [!NOTE]
+> **Resume is config-aware**: each clip's `_DONE.json` stores a fingerprint of every setting that changes its pixels or labels, so changing duration, fps, renderer, resolution, mixes, or adding formats re-renders the affected clips instead of silently reusing stale ones. Shards are rebuilt from scratch on every run, and `splits/yolo_<task>.yaml` wires the train/val/test shards into one Ultralytics dataset. A hung Blender job is killed after `HOOPSIM_BLENDER_TIMEOUT` seconds (default: 10 min + 2 min per frame per view; `0` disables) and retried.
 
 > [!TIP]
 > **Bulk Task Presets (`--tasks`)**: `detect` (`coco,yolo`), `pose` (`coco,yolo`), `seg` (`coco,court`), `track` (`mot,tracknet`), `ball` (`tracknet`), `court` (`coco,yolo,court`), `events` (`events`), `action` (`ava,events`), `reid` (`crops`), `video` (`video_only`), `all`. Outputs are written per split under `splits/{train,val,test}/{clips.jsonl,coco/,yolo/,mot/,webdataset/}` so COCO JSON and YOLO directories stay bounded at million-frame scale.
@@ -398,7 +408,7 @@ Force an exact sequence of outcomes with `--outcomes dunk,steal_pass,and_one` or
 
 ## Rendering Performance & Benchmarks
 
-**Measured single-GPU throughput on NVIDIA A10 (`1280×720`, 13 skinned humans, moving broadcast camera):**
+**Measured single-GPU throughput on NVIDIA A10G (`1280×720`, 13 skinned humans, moving broadcast camera):**
 
 | Renderer | Samples | Motion Blur | Seconds / Frame | Throughput (fps) |
 | :--- | ---: | :---: | ---: | ---: |
@@ -439,6 +449,7 @@ python -m hoopsim verify out/smoke
 * **[docs/LABELS.md](docs/LABELS.md)** — Complete specification of `master.jsonl`, coordinate frames, occlusion/visibility definitions, and all downstream export schemas.
 * **[docs/detector-validation.md](docs/detector-validation.md)** — Pretrained CV detector benchmark (YOLO26x-Pose, Roboflow court-keypoint models, RF-DETR & YOLOX ball detectors) comparing `hoopsim` against real NBA footage.
 * **[docs/nba-references.md](docs/nba-references.md)** — Frame-by-frame biomechanical comparison against NBA broadcast footage (`stepback_three`, `running_bank`, `outlet_break`).
+* **[docs/COLAB.md](docs/COLAB.md)** — Rendering on Google Colab GPUs: setup script, EEVEE driver fix, workers per GPU, and where render time goes.
 * **[docs/ASSETS.md](docs/ASSETS.md)** — Provenance and full licensing table for every third-party tool, HDRI, MakeHuman pack, and CMU motion-capture clip.
 * **[docs/research.md](docs/research.md)** — Survey of basketball video analytics tasks and standard dataset formats behind `hoopsim`'s design.
 

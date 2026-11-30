@@ -8,6 +8,13 @@ from ..core.geom import ang, unit as _u, wrap_angle as wrap
 from .motion import DUNKS, LAYUPS, smooth
 
 
+def step_chance(p: float, dt: float) -> float:
+    """A per-step chance `p` tuned at the 60 Hz step rate, rescaled to give the same per-second rate at step `dt`
+    (exactly `p` at 60 Hz, so 30 / 60 fps clips are unchanged)."""
+    n = dt * 60.0
+    return p if abs(n - 1.0) < 1e-9 else 1.0 - (1.0 - p) ** n
+
+
 def approach_face(p, focus, distance: float):
     if distance >= 4.0:
         return None
@@ -38,7 +45,7 @@ def update_refs(game, off_team: int) -> None:
     goals = [lead_goal,
              np.array([np.clip(bx - s * 4.0, -L + 2, L - 2), -(W + 0.70)]),
              np.array([np.clip(bx + s * 1.5, -L + 2, L - 2), W + 0.70])]
-    for r, g in zip(game.refs, goals):
+    for r, g in zip(game.refs, game.ref_spots(goals)):
         if not r.move_locked:
             r.target, r.face = g, game.ball.st.pos[:2].copy()
             r.speed_cap = 5.5 if np.linalg.norm(g - r.pos) > 3 else 2.0
@@ -136,12 +143,12 @@ def update_tactics(game, off_team: int, ball_flight_state: str) -> None:
         d.face = approach_face(d, ball_xy if rim_threat else man.pos, dd)
         if not d.act_locked:
             near_ball = np.linalg.norm(d.pos - ball_xy) < 3.0
-            want = "defense" if (near_ball and dd < 2.5) else ("deny" if dd < 2.0 and rng.random() < 0.002 else None)
+            want = "defense" if (near_ball and dd < 2.5) else ("deny" if dd < 2.0 and rng.random() < step_chance(0.002, game.dt) else None)
             if want == "deny" and rim_threat:
                 want = None
             if want and d.act.name != want:
                 d.set_action(want, game.t, lock=False)
-            elif not near_ball and d.act.name == "defense" and rng.random() < 0.02:
+            elif not near_ball and d.act.name == "defense" and rng.random() < step_chance(0.02, game.dt):
                 d.set_action("idle", game.t, lock=False)
 
     update_refs(game, off_team)

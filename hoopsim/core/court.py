@@ -82,13 +82,38 @@ class CourtSpec:
             return self.basket_from_baseline
         return self.basket_from_baseline + math.sqrt(self.three_radius ** 2 - dy ** 2)
 
+    @property
+    def shot_clock_reset(self) -> float:
+        """Shot clock after the shooting team rebounds a shot that touched the rim: 14 s (NBA, WNBA, FIBA), 20 s with
+        the NCAA 30 s clock."""
+        return 20.0 if self.shot_clock >= 30.0 else 14.0
+
+    def offensive_rebound_clock(self, frontcourt: bool = True) -> float:
+        """Shot clock when the shooting team regains a missed shot that touched the rim, whatever the clock showed:
+        NBA (Rule 7 IV.4), WNBA and FIBA reset to 14 s anywhere on the floor; the NCAA resets to 20 s in the shooting
+        team's frontcourt and to the full 30 s in its backcourt (2019-20 NCAA shot-clock reset rules). The NCAA's
+        "20 s or the time remaining, whichever is greater" applies to frontcourt fouls and kicked balls, not rim
+        rebounds."""
+        if self.shot_clock >= 30.0 and not frontcourt:
+            return self.shot_clock
+        return self.shot_clock_reset
+
+    @property
+    def lane_marks(self) -> tuple[tuple[float, ...], float]:
+        """Free-throw lane marks: (distance of each mark from the baseline, length outward from the lane line).
+        NBA-style: the block (7-8 ft) and the 3 ft spaces after it. FIBA (Official Basketball Rules, Diagram 3): marks
+        0.10 m long at 1.75 m, the 0.40 m neutral zone (2.60-3.00 m), then 0.85 m rebound places to 3.85 m and 4.70 m."""
+        if self.name == "fiba":
+            return (1.75, 2.60, 3.00, 3.85, 4.70), 0.10
+        return (7 * FT, 8 * FT, 11 * FT, 14 * FT), 0.5 * FT
+
     def is_three(self, xy, side: int) -> bool:
         """Is a shot from floor point xy toward basket `side` (-1/+1) a three pointer?"""
         bx = self.basket_x(side)
         dist = math.hypot(xy[0] - bx, xy[1])
         from_baseline = self.half_length - side * xy[0]
-        if abs(xy[1]) >= self.three_corner_dist and from_baseline <= self.three_corner_x_len:
-            return True
+        if from_baseline <= self.three_corner_x_len:     # beside the straight corner line only that line counts
+            return abs(xy[1]) > self.three_corner_dist + self.line_width / 2
         return dist > self.three_radius + self.line_width / 2
 
     def three_line_distance(self, xy, side: int) -> float:
@@ -149,10 +174,11 @@ class CourtSpec:
                 arcpts = arcpts[::-1]
             out.append((f"three_{s}", np.vstack([[base, arcpts[0, 1]], arcpts, [base, arcpts[-1, 1]]]), False, False))
             k = 0
-            for d in (7 * FT, 8 * FT, 11 * FT, 14 * FT):
+            mark_dists, mark_len = self.lane_marks
+            for d in mark_dists:
                 mx = side * (L - d)
                 for sy in (-1, 1):
-                    out.append((f"lane_mark_{s}{k}", np.array([[mx, sy * lw], [mx, sy * (lw + 0.5 * FT)]]), False, False))
+                    out.append((f"lane_mark_{s}{k}", np.array([[mx, sy * lw], [mx, sy * (lw + mark_len)]]), False, False))
                     k += 1
             if self.hash_marks:
                 hx = side * (L - self.hash_from_baseline)

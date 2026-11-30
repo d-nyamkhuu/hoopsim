@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -26,7 +28,10 @@ from hoopsim.export.bulk import (
 from hoopsim.pipeline import ClipConfig, is_clip_done, mark_clip_done, prune_clip
 
 
-def _fake_rendered_clip(cfg: ClipConfig, out_dir: str, progress=print) -> str:
+_ENV0 = dict(os.environ)
+
+
+def _fake_rendered_clip(cfg: ClipConfig, out_dir: str, progress=print, env=None) -> str:
     """Fast synthetic clip generator producing realistic outputs + intermediates for bulk/shard tests."""
     root = Path(out_dir)
     (root / "frames").mkdir(parents=True, exist_ok=True)
@@ -145,7 +150,7 @@ class BulkGenerationTests(unittest.TestCase):
             calls = []
             flaky_once = {"done": False}
 
-            def mock_gen(cfg, out_dir, progress=print):
+            def mock_gen(cfg, out_dir, progress=print, env=None):
                 calls.append(cfg.seed)
                 if cfg.seed == 1 and not flaky_once["done"]:
                     flaky_once["done"] = True
@@ -203,8 +208,9 @@ class BulkGenerationTests(unittest.TestCase):
         self.assertEqual(parse_gpus([0, 2]), ["0", "2"])
         seen_gpus = []
         with tempfile.TemporaryDirectory() as tmp:
-            def fake_gen(cfg, out_dir, progress=print):
-                seen_gpus.append(os.environ.get("CUDA_VISIBLE_DEVICES"))
+            def fake_gen(cfg, out_dir, progress=print, env=None):
+                seen_gpus.append(((env or {}).get("CUDA_VISIBLE_DEVICES"), threading.get_ident()))
+                time.sleep(0.05)  # keep both workers busy so each one takes jobs
                 return _fake_rendered_clip(cfg, out_dir)
 
             backend = LocalBackend(gpus="0,1", workers=2, use_threads=True)
@@ -212,7 +218,13 @@ class BulkGenerationTests(unittest.TestCase):
             with patch("hoopsim.pipeline.generate_clip", side_effect=fake_gen):
                 out = backend.run_clips(jobs, progress=lambda *a: None)
             self.assertEqual([err for _, err in out], [None, None, None, None])
-            self.assertTrue(set(seen_gpus).issubset({"0", "1"}))
+            self.assertEqual({g for g, _ in seen_gpus}, {"0", "1"})
+            # every worker stays bound to one GPU, and the process environment is never mutated
+            by_worker = {}
+            for g, w in seen_gpus:
+                by_worker.setdefault(w, set()).add(g)
+            self.assertTrue(all(len(gs) == 1 for gs in by_worker.values()))
+            self.assertEqual(os.environ.get("CUDA_VISIBLE_DEVICES"), _ENV0.get("CUDA_VISIBLE_DEVICES"))
 
     def test_bulk_cli_dry_run_and_top_level_exports(self):
         self.assertIs(hs.BulkSpec, BulkSpec)

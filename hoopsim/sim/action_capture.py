@@ -502,6 +502,25 @@ def _move_hand(P, side, d, frames_idx):
         P[t, J[f"{side}_elbow"]], P[t, J[f"{side}_wrist"]] = elbow, wrist
 
 
+def _sync_ball_vel(frames, before, after, fps):
+    """A pass moved ball_pos from `before` to `after` ([T, 3]); add the offset's rate of change (backward difference,
+    the sim's carried-ball convention) to ball_vel between consecutive frames of one uncut carried run (same holder,
+    held or dribbled). Frames with an unchanged offset are left bit-identical."""
+    off = np.asarray(after, float) - np.asarray(before, float)
+    if len(frames) < 2 or not off.any():
+        return
+    state = [f.get("ball_state", "held") for f in frames]
+    holder = [f.get("ball_holder", -1) for f in frames]
+    for i in range(1, len(frames)):
+        dv = (off[i] - off[i - 1]) * fps
+        f = frames[i]
+        if ("ball_vel" not in f or not dv.any() or f.get("cut") or holder[i] != holder[i - 1]
+                or state[i] not in ("held", "dribble") or state[i - 1] not in ("held", "dribble")):
+            continue
+        vel = np.asarray(f["ball_vel"])
+        f["ball_vel"] = (vel.astype(float) + dv).astype(vel.dtype)
+
+
 def _push_ball(P, H, holding, carried, ball, seg, ramp, tol, fps):
     """A held ball inside its holder's trunk (caught into the chest, carried across the belly) moves out with the
     hands on it, far enough forward that the arms reaching it stay out too."""
@@ -732,6 +751,7 @@ def clear_torso(frames, people, fps, tol=0.006):
     holder = np.array([f.get("ball_holder", -1) if f.get("ball_state", "held") == "held" else -1 for f in frames])
     carried = np.array([f.get("ball_state", "held") in ("held", "dribble") for f in frames])   # ball path continuous
     ball = np.stack([np.asarray(f.get("ball_pos", (0.0, 0.0, -9.0)), float) for f in frames])
+    ball0 = ball.copy()
     rad = np.array([r for _, r in _ARM_SAMPLES])
     ramp = max(1, int(round(CLEAR_RAMP_S * fps)))
     rate = 0.5 * ELBOW_TURN_RATE / fps   # half the limit: it adds to the elbow's own turning
@@ -760,6 +780,7 @@ def clear_torso(frames, people, fps, tol=0.006):
         frame["joints"] = jt[i].astype(frame["joints"].dtype)
         if "ball_pos" in frame:
             frame["ball_pos"] = ball[i].astype(np.asarray(frame["ball_pos"]).dtype)
+    _sync_ball_vel(frames, ball0, ball, fps)
 
 
 
@@ -976,6 +997,7 @@ def steer_dribble(frames, people, fps, ball_radius=0.1194, tol=0.006, iters=8):
     T = len(frames)
     jt = np.stack([f["joints"] for f in frames]).astype(float)
     ball = np.stack([np.asarray(f.get("ball_pos", (0.0, 0.0, -9.0)), float) for f in frames])
+    ball0 = ball.copy()
     state = [f.get("ball_state") for f in frames]
     holder = np.array([f.get("ball_holder", -1) for f in frames])
     phase = [f.get("dribble_phase") for f in frames]
@@ -1218,6 +1240,7 @@ def steer_dribble(frames, people, fps, ball_radius=0.1194, tol=0.006, iters=8):
         frame["joints"] = jt[i].astype(frame["joints"].dtype)
         if "ball_pos" in frame:
             frame["ball_pos"] = ball[i].astype(np.asarray(frame["ball_pos"]).dtype)
+    _sync_ball_vel(frames, ball0, ball, fps)
 
 
 WRIST_MAX_BEND = np.radians(85.0)     # hand vs forearm: wrist flexion / extension range (extension holding a ball overhead ~85)
@@ -1243,7 +1266,12 @@ def steady_wrists(frames):
             continue
         side_dir = hu - f * cos[..., None]
         sn = np.linalg.norm(side_dir, axis=-1, keepdims=True)
-        side_dir = np.where(sn > 1e-6, side_dir / np.maximum(sn, 1e-9), 0.0)
+        # a hand folded straight back along the forearm has no bending plane: bend it in the horizontal plane (or
+        # about x when the forearm is vertical) so it keeps its length
+        alt = np.cross(f, np.array([0.0, 0.0, 1.0]))
+        alt = np.where(np.linalg.norm(alt, axis=-1, keepdims=True) > 1e-6, alt, np.cross(f, np.array([1.0, 0.0, 0.0])))
+        alt /= np.maximum(np.linalg.norm(alt, axis=-1, keepdims=True), 1e-9)
+        side_dir = np.where(sn > 1e-6, side_dir / np.maximum(sn, 1e-9), alt)
         new = wr + (f * np.cos(WRIST_MAX_BEND) + side_dir * np.sin(WRIST_MAX_BEND)) * L
         jt[:, :, J[f"{side}_hand"]] = np.where(over[..., None], new, hd)
     for i, frame in enumerate(frames):

@@ -11,8 +11,10 @@ from ..core.court import get_court
 from .events import EventNotFound, event_selector, matching_event, preferred_start
 from .game import Director, Game, OUTCOMES
 from .motion import DRIBBLES
-from .plays import assign_marks, game_script
+from .plays import PLAY_STARTS, assign_marks, game_script
 from .scenarios import SCENARIO_STARTS, scenario_script
+
+START_MODES = ("halfcourt", "jump_ball", "inbound", "transition", "free_throw", *SCENARIO_STARTS, *PLAY_STARTS)
 
 
 def build_script(g: Game):
@@ -34,6 +36,8 @@ def simulate(duration=10.0, fps=30.0, seed=0, court="nba", start=None, outcomes=
     selector = event_selector(required_event) if required_event is not None else None
     if start is None:
         start = preferred_start(required_event, "halfcourt")
+    if start not in START_MODES:
+        raise ValueError(f"Unknown start {start!r}. Valid starts: {', '.join(START_MODES)}")
     if outcomes is None and required_event in OUTCOMES:
         outcomes = [required_event]
     attempts = max_event_attempts if selector else 1

@@ -478,9 +478,20 @@ class BlenderDaemon:
                 self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, bufsize=1, env=self.env,
             )
+            # A reader thread lets run_job wait on stdout with a timeout (a hung Blender must not block forever).
+            import queue
+            self._lines: queue.Queue = queue.Queue()
+            threading.Thread(target=self._pump, args=(self.proc, self._lines), daemon=True).start()
         return self.proc
 
-    def run_job(self, req: dict, log_path: str) -> None:
+    @staticmethod
+    def _pump(proc: subprocess.Popen, lines) -> None:
+        for line in proc.stdout:
+            lines.put(line)
+        lines.put("")
+
+    def run_job(self, req: dict, log_path: str, timeout: float | None = None) -> None:
+        import queue
         with self._lock:
             proc = self._ensure()
             assert proc.stdin is not None and proc.stdout is not None
@@ -496,8 +507,16 @@ class BlenderDaemon:
                     assert proc.stdin is not None and proc.stdout is not None
                     proc.stdin.write(json.dumps(req) + "\n")
                     proc.stdin.flush()
+                deadline = None if timeout is None else time.monotonic() + timeout
+                lines = self._lines
                 while True:
-                    line = proc.stdout.readline()
+                    try:
+                        line = lines.get(timeout=None if deadline is None else max(0.0, deadline - time.monotonic()))
+                    except queue.Empty:
+                        self.proc = None
+                        proc.kill()
+                        proc.wait()
+                        raise TimeoutError(f"blender daemon job exceeded {timeout:.0f}s; killed") from None
                     if not line:
                         rc = proc.wait()
                         self.proc = None
@@ -535,10 +554,25 @@ def close_blender_daemons() -> None:
 atexit.register(close_blender_daemons)
 
 
+def blender_timeout(clip_dir, n_views: int = 1, env=None) -> float | None:
+    """Seconds a Blender job may run before it is treated as hung (`HOOPSIM_BLENDER_TIMEOUT`, 0 = none).
+
+    Default: 10 min of scene build plus 2 min per frame per view, far above any normal render speed."""
+    raw = (env or os.environ).get("HOOPSIM_BLENDER_TIMEOUT")
+    if raw is not None and raw.strip() != "":
+        return float(raw) if float(raw) > 0 else None
+    try:
+        n = int(json.loads(Path(clip_dir, "scene.json").read_text())["n_frames"])
+    except (OSError, ValueError, KeyError):
+        return None
+    return 600.0 + 120.0 * n * max(1, n_views)
+
+
 def run_blender(cfg, clip_dir, stage="all", log_path=None, views=None, frame_start=None, frame_end=None, env=None):
     log_path = log_path or os.path.join(clip_dir, "blender.log")
     run_env = {**os.environ, **env} if env else None
     eff_env = run_env if run_env is not None else os.environ
+    timeout = blender_timeout(clip_dir, len(views or ()), eff_env)
     if eff_env.get("HOOPSIM_BLENDER_DAEMON", "0") == "1":
         base_cmd = tuple(blender_command(cfg))
         dev = eff_env.get("HOOPSIM_DEVICE", "cpu")
@@ -561,7 +595,7 @@ def run_blender(cfg, clip_dir, stage="all", log_path=None, views=None, frame_sta
             frames=eff_env.get("HOOPSIM_FRAMES", ""),
             device=dev,
         )
-        daemon.run_job(req, log_path)
+        daemon.run_job(req, log_path, timeout=timeout)
         return
     cmd = blender_command(cfg) + ["-b", "--factory-startup", "-noaudio", "--python-exit-code", "1", "-P",
                                   os.path.join(PKG_DIR, "render", "blender_main.py"), "--", clip_dir, "--stage", stage]
@@ -574,7 +608,10 @@ def run_blender(cfg, clip_dir, stage="all", log_path=None, views=None, frame_sta
     with open(log_path, "a") as lf:
         lf.write("$ " + " ".join(cmd) + "\n")
         lf.flush()
-        p = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, env=run_env)
+        try:
+            p = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, env=run_env, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise TimeoutError(f"blender exceeded {timeout:.0f}s (HOOPSIM_BLENDER_TIMEOUT); killed, see {log_path}") from None
     if p.returncode != 0:
         with open(log_path, "rb") as log:
             log.seek(max(0, os.path.getsize(log_path) - 4096))
@@ -582,6 +619,17 @@ def run_blender(cfg, clip_dir, stage="all", log_path=None, views=None, frame_sta
 
 
 DONE_MARKER = "_DONE.json"
+# Fields that change *how* a clip is produced or stored but not its content; excluded from the resume fingerprint.
+# `max_event_attempts` only bounds the candidate search: a clip that matched its required event is identical either way.
+_FINGERPRINT_EXCLUDE = frozenset({"blender_cmd", "save_blend", "keep_frames", "prune_intermediates", "overlay",
+                                  "formats", "max_event_attempts"})
+
+
+def config_fingerprint(cfg: ClipConfig) -> str:
+    """Stable hash of every ClipConfig field that affects a clip's rendered content or labels."""
+    import hashlib
+    d = {k: v for k, v in asdict(cfg).items() if k not in _FINGERPRINT_EXCLUDE}
+    return hashlib.sha256(json.dumps(d, sort_keys=True, default=_json_default).encode()).hexdigest()[:16]
 
 
 def prune_clip(clip_dir: str, *, keep_frames: bool = True) -> None:
@@ -600,7 +648,8 @@ def mark_clip_done(clip_dir: str, cfg: ClipConfig) -> str:
     target = os.path.join(clip_dir, DONE_MARKER)
     tmp = f"{target}.{os.getpid()}.tmp"
     payload = dict(seed=cfg.seed, duration=cfg.duration, fps=cfg.fps, render=cfg.render,
-                   video_only=cfg.video_only, formats=list(cfg.formats), finished_at=round(time.time(), 3))
+                   video_only=cfg.video_only, formats=list(cfg.formats), fingerprint=config_fingerprint(cfg),
+                   finished_at=round(time.time(), 3))
     with open(tmp, "w") as f:
         json.dump(payload, f)
     os.replace(tmp, target)
@@ -616,6 +665,15 @@ def is_clip_done(clip_dir: str, cfg: ClipConfig | None = None) -> bool:
         meta = json.loads(Path(marker).read_text())
     except (OSError, ValueError):
         return False
+    if cfg is not None:
+        # The marker must describe the clip we would build now; a changed config means the clip is stale.
+        if "fingerprint" in meta:
+            if meta["fingerprint"] != config_fingerprint(cfg):
+                return False
+        elif any(meta.get(k) != v for k, v in (("seed", cfg.seed), ("duration", cfg.duration), ("fps", cfg.fps))):
+            return False  # legacy marker: compare the fields it recorded
+        if not cfg.video_only and not set(cfg.formats) <= set(meta.get("formats") or ()):
+            return False
     video_only = cfg.video_only if cfg is not None else bool(meta.get("video_only"))
     render = cfg.render if cfg is not None else bool(meta.get("render", True))
     views = view_dirs(clip_dir)
@@ -632,28 +690,33 @@ def is_clip_done(clip_dir: str, cfg: ClipConfig | None = None) -> bool:
     return True
 
 
-def generate_clip(cfg: ClipConfig, out_dir: str, progress=print):
-    """Generate one clip. Returns path to the clip directory (video, frames, labels)."""
+def generate_clip(cfg: ClipConfig, out_dir: str, progress=print, env: dict | None = None):
+    """Generate one clip. Returns path to the clip directory (video, frames, labels).
+
+    `env` overrides environment variables for the Blender processes of this clip only (e.g. the GPU a worker
+    thread is bound to), so concurrent callers never race on `os.environ`."""
     t_start = time.time()
+    env = dict(env or {})
+    eff_env = {**os.environ, **env}
     with staged_clip(out_dir) as clip_dir:
         prepare_clip(cfg, clip_dir, progress)
         views = view_dirs(clip_dir)
         if cfg.render:
             t0, stage = time.time(), ("rgb" if cfg.video_only else "all")
             view_kw = {"views": views} if len(views) > 1 else {}
-            split_gpu = (stage == "all" and os.environ.get("HOOPSIM_DEVICE", "cpu").lower() == "gpu"
-                         and os.environ.get("HOOPSIM_SPLIT_LABELS", "1") != "0")
+            split_gpu = (stage == "all" and eff_env.get("HOOPSIM_DEVICE", "cpu").lower() == "gpu"
+                         and eff_env.get("HOOPSIM_SPLIT_LABELS", "1") != "0")
             if split_gpu:
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     rgb_f = pool.submit(run_blender, cfg, views[0], stage="rgb_id",
-                                        log_path=os.path.join(views[0], "blender_rgb.log"), **view_kw)
+                                        log_path=os.path.join(views[0], "blender_rgb.log"), env=env or None, **view_kw)
                     lbl_f = pool.submit(run_blender, cfg, views[0], stage="labels",
                                         log_path=os.path.join(views[0], "blender_cpu.log"),
-                                        env={"HOOPSIM_DEVICE": "cpu"}, **view_kw)
+                                        env={**env, "HOOPSIM_DEVICE": "cpu"}, **view_kw)
                     rgb_f.result()
                     lbl_f.result()
             else:
-                run_blender(cfg, views[0], stage=stage, **view_kw)
+                run_blender(cfg, views[0], stage=stage, env=env or None, **view_kw)
             progress(f"[hoopsim] blender done in {time.time() - t0:.1f}s")
             from .export.post import postprocess_frames
             for view in views:

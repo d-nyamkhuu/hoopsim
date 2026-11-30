@@ -12,6 +12,7 @@ from hoopsim.camera import distort_pixels, project
 from hoopsim.core.geom import srgb_to_linear
 from hoopsim.core.skeleton import J
 from hoopsim.render.bl_dsl import get_verts, is_occluder_excluded, temp_scene_overrides
+from hoopsim.render.card_alpha import ALPHA_CUT, face_alpha_coverage, polygon_uv_at, sample_alpha
 
 KP_TOL = np.full(len(J), 0.12)
 for _n in ("pelvis", "spine", "chest", "neck", "l_hip", "r_hip", "l_shoulder", "r_shoulder"):
@@ -20,13 +21,140 @@ for _n in ("l_ankle", "r_ankle", "l_heel", "r_heel", "l_toe", "r_toe"):
     KP_TOL[J[_n]] = 0.10
 
 
-def _cast_ray_to_point(scene, deps, origin: tuple[float, float, float], point, dist_bias: float = 0.0):
+ALPHA_CARD_KINDS = ("hair", "eyebrows", "eyelashes")  # card_material(): texture alpha cuts the quads in RGB
+_ID_CUT_ATTR, _ID_CUT_GROUP = "hoopsim_id_cut", "HoopsimIdAlphaCut"
+
+
+def _cast_ray_to_point(scene, deps, origin: tuple[float, float, float], point, dist_bias: float = 0.0, cards=None):
+    """First hit towards `point`; with `cards`, hits on transparent texels of alpha-cut cards are passed through."""
     cx, cy, cz = origin
     dx, dy, dz = float(point[0]) - cx, float(point[1]) - cy, float(point[2]) - cz
     dist = math.sqrt(dx * dx + dy * dy + dz * dz)
     inv = 1.0 / dist if dist > 1e-9 else 0.0
-    hit, loc, _nrm, _idx, hob, _mat = scene.ray_cast(deps, origin, (dx * inv, dy * inv, dz * inv), distance=dist + dist_bias)
+    d = (dx * inv, dy * inv, dz * inv)
+    hit, loc, _nrm, idx, hob, _mat = scene.ray_cast(deps, origin, d, distance=dist + dist_bias)
+    if cards is not None:
+        o, travelled = origin, 0.0
+        for _ in range(16):
+            if not (hit and cards.transparent(hob, idx, loc)):
+                break
+            travelled += math.sqrt(sum((float(loc[i]) - o[i]) ** 2 for i in range(3))) + 1e-4
+            remaining = dist + dist_bias - travelled
+            if remaining <= 0:
+                hit = False
+                break
+            o = tuple(float(loc[i]) + d[i] * 1e-4 for i in range(3))
+            hit, loc, _nrm, idx, hob, _mat = scene.ray_cast(deps, o, d, distance=remaining)
     return hit, loc, hob, dist
+
+
+def _alpha_image(ob):
+    """Image whose Alpha output drives the material's Alpha (card_material / decal_material), if any."""
+    for slot in ob.material_slots:
+        nt = getattr(slot.material, "node_tree", None)
+        if nt is None:
+            continue
+        for link in nt.links:
+            if (link.from_node.type == "TEX_IMAGE" and link.from_socket.name == "Alpha" and link.to_socket.name == "Alpha"
+                    and link.from_node.image is not None):
+                return link.from_node.image
+    return None
+
+
+def card_alpha_sources(objs, kinds=ALPHA_CARD_KINDS) -> dict[str, dict]:
+    """Per alpha-cut card object: texture alpha (Blender row order) and loop topology/UVs of its mesh.
+
+    Optional refinement: on any API surprise it logs and returns {} (cards then act as solid quads, as before)."""
+    try:
+        return _card_alpha_sources(objs, kinds)
+    except (AttributeError, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        print(f"[hoopsim] card alpha unavailable ({exc!r}); treating hair/brow/lash cards as solid", flush=True)
+        return {}
+
+
+def _card_alpha_sources(objs, kinds) -> dict[str, dict]:
+    out, images = {}, {}
+    for ob in objs:
+        if ob.type != "MESH" or ob.get("hoopsim_card") not in kinds or (img := _alpha_image(ob)) is None:
+            continue
+        key = img.as_pointer()
+        if key not in images:
+            images[key] = None
+            n_px = len(img.pixels) if getattr(img, "alpha_mode", "STRAIGHT") != "NONE" else 0  # len() loads the buffer
+            w, h = img.size
+            if n_px and w * h and n_px // (w * h) == 4:
+                px = np.empty(n_px, np.float32)
+                img.pixels.foreach_get(px)
+                alpha = px.reshape(h, w, 4)[..., 3].copy()
+                images[key] = alpha if float(alpha.min()) < ALPHA_CUT else None
+        me = ob.data
+        if images[key] is None or not me.uv_layers or not len(me.polygons):
+            continue
+        nl, npoly = len(me.loops), len(me.polygons)
+        uv, lv = np.empty(nl * 2, np.float32), np.empty(nl, np.int32)
+        ls, lt = np.empty(npoly, np.int32), np.empty(npoly, np.int32)
+        me.uv_layers[0].data.foreach_get("uv", uv)
+        me.loops.foreach_get("vertex_index", lv)
+        me.polygons.foreach_get("loop_start", ls)
+        me.polygons.foreach_get("loop_total", lt)
+        out[ob.name] = dict(ob=ob, alpha=images[key], loop_start=ls, loop_total=lt, loop_vert=lv,
+                            loop_uv=uv.reshape(-1, 2), n_verts=len(me.vertices))
+    return out
+
+
+class CardAlphaTest:
+    """Decides whether a ray hit on an alpha-cut card lands on a transparent texel (evaluated mesh, cached per frame)."""
+
+    def __init__(self, cards: dict[str, dict], deps):
+        self.cards, self.deps, self._world = cards, deps, {}
+
+    def new_frame(self) -> None:
+        self._world.clear()
+
+    def _positions(self, name: str, info: dict) -> np.ndarray:
+        if (P := self._world.get(name)) is None:
+            oe = info["ob"].evaluated_get(self.deps)
+            me = oe.to_mesh()
+            try:
+                P = get_verts(me, np.float64) if len(me.vertices) == info["n_verts"] else np.zeros((0, 3))
+            finally:
+                oe.to_mesh_clear()
+            M = np.array(oe.matrix_world)
+            P = self._world[name] = P @ M[:3, :3].T + M[:3, 3]
+        return P
+
+    def transparent(self, hob, idx, loc) -> bool:
+        info = self.cards.get(hob.name) if hob is not None else None
+        if info is None or not 0 <= idx < len(info["loop_start"]):
+            return False
+        P = self._positions(hob.name, info)
+        if not len(P):
+            return False
+        s, n = int(info["loop_start"][idx]), int(info["loop_total"][idx])
+        uv = polygon_uv_at(P[info["loop_vert"][s:s + n]], info["loop_uv"][s:s + n], tuple(loc))
+        return float(sample_alpha(info["alpha"], uv)) < ALPHA_CUT
+
+
+def id_alpha_cuts(objs) -> tuple[list, list]:
+    """ID-pass handling of alpha-cut cards: (objects to hide, [(hair object, faces to drop)]).
+
+    Workbench's flat OBJECT colour cannot alpha-test, so the full quads would be drawn. Eyebrows/eyelashes lie on the
+    face (same ID) and are hidden; hair drops faces whose mean texture alpha is below 50%."""
+    cards = card_alpha_sources(objs)
+    hide = [info["ob"] for info in cards.values() if info["ob"].get("hoopsim_card") != "hair"]
+    cuts = []
+    for info in cards.values():
+        if info["ob"].get("hoopsim_card") == "hair":
+            drop = face_alpha_coverage(info["alpha"], info["loop_total"], info["loop_uv"]) < ALPHA_CUT
+            if drop.any():
+                cuts.append((info["ob"], drop))
+    return hide, cuts
+
+
+def label_frame_range(ctx) -> tuple[int, int]:
+    """0-based, half-open range of frames `label_pass` records (matches each record's "frame")."""
+    T = ctx.n_frames
+    return (ctx.frame_start - 1 if ctx.frame_start else 0), (min(ctx.frame_end, T) if ctx.frame_end else T)
 
 
 def id_colors(people, ball, hoops, floor) -> dict[str, tuple[int, int, int]]:
@@ -88,11 +216,15 @@ def label_pass(ctx, people, ball, hoops) -> list[dict]:
     hidden = [(ob, ob.hide_viewport) for ob in bpy.data.objects if is_occluder_excluded(ob, ctx.glass)]
     for ob, _ in hidden:
         ob.hide_viewport = True
+    card_srcs = card_alpha_sources([ob for pe in people for ob in pe["objs"]])
+    cards = CardAlphaTest(card_srcs, deps) if card_srcs else None
 
-    f0, f1, head_top_idx, out_frames = (ctx.frame_start - 1 if ctx.frame_start else 0), (min(ctx.frame_end, T) if ctx.frame_end else T), J["head_top"], []
+    (f0, f1), head_top_idx, out_frames = label_frame_range(ctx), J["head_top"], []
     try:
         for fi in range(f0, f1):
             s.frame_set(fi + 1)
+            if cards is not None:
+                cards.new_frame()
             Kf, Rf, tf = K[fi], R[fi], t[fi]
             origin = tuple(float(x) for x in cam_pos[fi])
             rec = {"frame": fi, "objects": {}, "sideline_people": []}
@@ -130,7 +262,7 @@ def label_pass(ctx, people, ball, hoops) -> list[dict]:
                     cand = np.where(front)[0][inside]
                     vis = occ = 0
                     for p in P[cand[rng.choice(len(cand), min(n_samples, len(cand)), replace=False)]]:
-                        hit, loc, hob, _ = _cast_ray_to_point(s, deps, origin, p, -0.01)
+                        hit, loc, hob, _ = _cast_ray_to_point(s, deps, origin, p, -0.01, cards)
                         if not hit:
                             vis += 1
                         elif groups.get(hob.name) == key:
@@ -147,7 +279,7 @@ def label_pass(ctx, people, ball, hoops) -> list[dict]:
                         if not kin[i]:
                             kv.append(0)
                         else:
-                            hit, loc, hob, dist = _cast_ray_to_point(s, deps, origin, p)
+                            hit, loc, hob, dist = _cast_ray_to_point(s, deps, origin, p, cards=cards)
                             if not hit:
                                 kv.append(2)
                             else:
@@ -166,7 +298,7 @@ def label_pass(ctx, people, ball, hoops) -> list[dict]:
                     continue
                 surface = samples[ob.data.name] @ M[:3, :3].T + M[:3, 3]
                 for pt in surface[proj(surface)[2]]:
-                    hit, _, first, _ = _cast_ray_to_point(s, deps, origin, pt, 0.02)
+                    hit, _, first, _ = _cast_ray_to_point(s, deps, origin, pt, 0.02, cards)
                     if hit and first.name == ob.name:
                         rec["sideline_people"].append(dict(category=ob["ignore_category"], corners=corners.tolist()))
                         break
@@ -201,19 +333,80 @@ def label_pass(ctx, people, ball, hoops) -> list[dict]:
     return out_frames
 
 
-def render_id_pass(frames_dir: str, hide) -> None:
+def _settable(obj, vals: dict) -> dict:
+    """Drop (and log) settings this Blender build does not have; values are not probed (setting view_transform
+    can reset `look`, so a probe-and-restore would not be side-effect free)."""
+    missing = [k for k in vals if not hasattr(obj, k)]
+    if missing:
+        print(f"[hoopsim] ID pass: {type(obj).__name__} has no {', '.join(missing)}; left as is", flush=True)
+    return {k: v for k, v in vals.items() if k not in missing}
+
+
+def _id_cut_group():
+    ng = bpy.data.node_groups.get(_ID_CUT_GROUP)
+    if ng is not None:
+        return ng
+    ng = bpy.data.node_groups.new(_ID_CUT_GROUP, "GeometryNodeTree")
+    ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    gi, go = ng.nodes.new("NodeGroupInput"), ng.nodes.new("NodeGroupOutput")
+    sel = ng.nodes.new("GeometryNodeInputNamedAttribute")
+    sel.data_type, sel.inputs["Name"].default_value = "BOOLEAN", _ID_CUT_ATTR
+    cut = ng.nodes.new("GeometryNodeDeleteGeometry")
+    cut.domain = "FACE"
+    ng.links.new(gi.outputs["Geometry"], cut.inputs["Geometry"])
+    ng.links.new(sel.outputs["Attribute"], cut.inputs["Selection"])
+    ng.links.new(cut.outputs["Geometry"], go.inputs["Geometry"])
+    return ng
+
+
+def _add_id_cut(ob, drop) -> object | None:
+    """Render-only Geometry Nodes modifier deleting `drop` faces (viewport/ray casts keep the full mesh)."""
+    mod = None
+    try:
+        attr = ob.data.attributes.get(_ID_CUT_ATTR) or ob.data.attributes.new(_ID_CUT_ATTR, "BOOLEAN", "FACE")
+        attr.data.foreach_set("value", np.asarray(drop, bool))
+        mod = ob.modifiers.new("hoopsim_id_alpha_cut", "NODES")
+        mod.node_group = _id_cut_group()
+        mod.show_viewport, mod.show_render = False, True
+        return mod
+    except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as exc:
+        print(f"[hoopsim] ID pass: alpha cut unavailable for {ob.name} ({exc!r}); drawing full cards", flush=True)
+        if mod is not None:
+            ob.modifiers.remove(mod)
+        return None
+
+
+def render_id_pass(frames_dir: str, hide, alpha_cuts=()) -> None:
+    """Workbench flat-colour instance pass. `alpha_cuts`: [(object, faces to drop)] from `id_alpha_cuts`."""
     s = bpy.context.scene
+    render = dict(engine="BLENDER_WORKBENCH", dither_intensity=0, use_motion_blur=False, film_transparent=True,
+                  filepath=os.path.join(frames_dir, "id_"), resolution_percentage=100, use_compositing=False, use_sequencer=False)
+    shading = dict(light="FLAT", color_type="OBJECT", show_object_outline=False, show_cavity=False, show_shadows=False,
+                   show_specular_highlight=False, show_xray=False, use_dof=False)
     settings = [
-        (s.render, dict(engine="BLENDER_WORKBENCH", dither_intensity=0, use_motion_blur=False,
-                        film_transparent=True, filepath=os.path.join(frames_dir, "id_"))),
-        (s.display.shading, dict(light="FLAT", color_type="OBJECT", show_object_outline=False,
-                                 show_cavity=False, show_shadows=False, show_specular_highlight=False, show_xray=False)),
+        (s.render, render),
+        (s.display.shading, shading),
         (s.display, dict(render_aa="OFF")),
-        (s.view_settings, dict(view_transform="Standard", look="None", exposure=0, gamma=1)),
-        (s.render.image_settings, dict(file_format="PNG", color_mode="RGBA", color_depth="8", compression=15)),
+        (s.view_settings, dict(view_transform="Standard", look="None", exposure=0, gamma=1, use_curve_mapping=False)),
+        (s.render.image_settings, dict(file_format="PNG", color_mode="RGBA", color_depth="8", compression=15,
+                                       color_management="FOLLOW_SCENE")),
     ]
-    with temp_scene_overrides(settings, hide=hide):
-        bpy.ops.render.render(animation=True)
+    if getattr(s.display_settings, "display_device", "sRGB") != "sRGB":  # factory default; only touched if changed
+        settings.insert(0, (s.display_settings, dict(display_device="sRGB")))
+    settings = [(obj, _settable(obj, vals)) for obj, vals in settings]
+    mods = []
+    try:
+        for ob, drop in alpha_cuts:
+            if (mod := _add_id_cut(ob, drop)) is not None:
+                mods.append((ob, mod))
+        with temp_scene_overrides(settings, hide=hide):
+            bpy.ops.render.render(animation=True)
+    finally:
+        for ob, mod in mods:
+            ob.modifiers.remove(mod)
+            if (attr := ob.data.attributes.get(_ID_CUT_ATTR)) is not None:
+                ob.data.attributes.remove(attr)
 
 
 def auto_exposure(ctx, s) -> None:
@@ -222,7 +415,8 @@ def auto_exposure(ctx, s) -> None:
         return
     base = {"arena": 0.43, "gym": 0.41, "practice": 0.41, "outdoor": 0.43}.get(ctx.cfg["env"]["type"], 0.42)
     target = rc.get("exposure_target", base) * 2 ** (0.35 * rc.get("exposure", 0.0))
-    tmp = os.path.join(ctx.clip_dir, "_meter.png")
+    tmp = os.path.join(ctx.clip_dir, f"_meter_{os.getpid()}.png")  # unique: label/RGB processes may share clip_dir
+    ox, oy = getattr(ctx, "overscan", None) or (0, 0)
     sample_t = (
         (s.eevee, {"taa_render_samples": min(s.eevee.taa_render_samples, 6)})
         if s.render.engine == "BLENDER_EEVEE"
@@ -245,6 +439,11 @@ def auto_exposure(ctx, s) -> None:
                 ww, hh = int(img.size[0]), int(img.size[1])
                 bpy.data.images.remove(img)
                 lum = np.clip(px.reshape(hh, ww, 4)[..., :3] @ np.array([0.2126, 0.7152, 0.0722], np.float32), 0, 1)
+                if ox or oy:  # meter the W x H frame only, not the lens-distortion overscan border
+                    x0 = int(round(ox * ww / (ctx.cfg["width"] + 2 * ox)))
+                    y0 = int(round(oy * hh / (ctx.cfg["height"] + 2 * oy)))
+                    lum = lum[y0:hh - y0, x0:ww - x0]
+                    hh, ww = lum.shape
                 m = float(0.5 * lum.mean() + 0.5 * lum[hh // 4: hh - hh // 4, ww // 4: ww - ww // 4].mean())
                 if ctx.cfg["env"]["type"] == "outdoor":
                     c, fi = ctx.court, s.frame_current - 1

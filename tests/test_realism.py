@@ -39,9 +39,10 @@ class RealismTests(unittest.TestCase):
             ("alley_oop", 16, "nba", "alley_oop", 1.5, 9.5, "arena", "alley_oop"),
             ("inbound", 12, "wnba", None, 1.5, 5.5, "gym", "inbound"),
             ("outlet_break", 23, "nba", None, 1.5, 7.5, "arena", "made"),
-            ("running_bank", 22, "nba", None, 1.5, 7., "arena", "made"),
-            # 12 s: with the low triple-threat grip the first shot misses off the backboard and the putback comes at ~10.1 s
-            ("putback", 1, "fiba", "putback", 1.8, 12., "gym", "putback"),
+            # 9 s: the first catch after the bank shot (the receiving check) comes at ~8.4 s
+            ("running_bank", 22, "nba", None, 1.5, 9., "arena", "made"),
+            # seeds re-picked when per-step chances became step-rate independent (24 fps steps at 72 Hz)
+            ("putback", 13, "fiba", "putback", 1.8, 12., "gym", "putback"),
             ("free_throw", 14, "nba", None, 1.0, 6., "arena", "shot:free_throw"),
         )
         for name, seed, court, outcome, pace, duration, environment, target in cases:
@@ -753,8 +754,9 @@ class RealismTests(unittest.TestCase):
                             for f in early for p in result["game"].players))
 
     def test_gallery_putback_scores_on_a_short_arc(self):
-        # 12 s: with the low triple-threat grip the first shot misses off the backboard and the putback comes at ~10.1 s
-        result = simulate(seed=1, court="fiba", environment="gym", duration=12., fps=24,
+        # seed 13: the first shot misses and the putback comes at ~3.7 s (re-picked when per-step chances became
+        # step-rate independent; 24 fps steps at 72 Hz)
+        result = simulate(seed=13, court="fiba", environment="gym", duration=12., fps=24,
                           outcomes=["putback"], pace=1.8)
         events = result["events"]
         attempt = next(e for e in events if e["type"] == "putback_attempt")

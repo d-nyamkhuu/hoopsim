@@ -17,7 +17,7 @@ from ..core.skeleton import COCO17_FLIP, COCO17_IDX, COCO17_NAMES, COCO17_SKELET
 from ..sim.events import EVENT_LABELS
 from .master import (
     AVA_ACTIONS, DET_CLASSES, INST_VALUES, InstanceMaskStore,
-    _game_clock, _r, _xyxy_to_xywh, build_master, mask_rle, write_master,
+    _game_clock, _r, _xyxy_to_xywh, build_master, write_master,
 )
 from .narration import write_play_by_play
 
@@ -66,7 +66,7 @@ def write_coco(clip_dir, clip, frames, with_masks=True, *, inst_cache=None, mask
         img_id = r["frame"] + 1
         images.append(dict(id=img_id, file_name=r["image"], width=W, height=H,
                            frame_index=r["frame"], video_id=clip["clip_id"], camera=r["camera"]))
-        inst = store.get(img_id) if with_masks else None
+        has_masks = with_masks and (img_id in store.rles or store.get(img_id) is not None)
 
         for o, x0, y0, x1, y1 in _iter_visible_people(r):
             w, h = x1 - x0, y1 - y0
@@ -77,7 +77,7 @@ def write_coco(clip_dir, clip, frames, with_masks=True, *, inst_cache=None, mask
                      jersey_number=o["jersey_number"], jersey_visible=o["jersey_visible"], occlusion=o["occlusion"],
                      truncation=o["truncation"], bbox_amodal=_xyxy_to_xywh(o["bbox_amodal"]),
                      action=o["action"], movement=o["movement"], has_ball=o["has_ball"])
-            if inst is not None and (seg := mask_rle(inst, o["track_id"] + 1, o.get("bbox_visible"))) is not None:
+            if has_masks and (seg := store.rle(img_id, o["track_id"] + 1, o.get("bbox_visible"))) is not None:
                 a["segmentation"] = seg
             anns.append(a)
             aid += 1
@@ -88,13 +88,15 @@ def write_coco(clip_dir, clip, frames, with_masks=True, *, inst_cache=None, mask
             if w > 0 and h > 0:
                 a = dict(id=aid, image_id=img_id, category_id=3, bbox=_r([x, y, w, h]), area=float(w * h),
                          iscrowd=0, track_id=100, visible_fraction=b["visible_fraction"], state=b["state"])
-                if inst is not None and (seg := mask_rle(inst, INST_VALUES["ball"], b.get("bbox_visible"))) is not None:
+                if has_masks and (seg := store.rle(img_id, INST_VALUES["ball"], b.get("bbox_visible"))) is not None:
                     a["segmentation"] = seg
                 anns.append(a)
                 aid += 1
 
         for hp in r["hoops"]:
-            x, y, w, h = _xyxy_to_xywh(hp["bbox"])
+            if hp.get("visible_pixels") == 0:
+                continue  # hidden behind a player / out of the visible raster: not detectable in this frame
+            x, y, w, h = _xyxy_to_xywh(hp.get("bbox_visible") or hp["bbox"])
             if w >= 2 and h >= 2:
                 anns.append(dict(id=aid, image_id=img_id, category_id=4 if hp["category"] == "rim" else 5,
                                  bbox=_r([x, y, w, h]), area=float(w * h), iscrowd=0, side=hp["side"], occlusion=hp["occlusion"]))
@@ -132,9 +134,14 @@ def write_yolo(clip_dir, clip, frames) -> None:
     W, H, base = clip["width"], clip["height"], os.path.join(clip_dir, "labels", "yolo")
     for sub in ("detect", "pose", "court"):
         os.makedirs(os.path.join(base, sub, "labels"), exist_ok=True)
-        img_link = os.path.join(base, sub, "images")
-        if not os.path.lexists(img_link):
-            os.symlink(os.path.relpath(os.path.join(clip_dir, "frames"), os.path.join(base, sub)), img_link)
+        img_dir = os.path.join(base, sub, "images")
+        if os.path.islink(img_dir):
+            os.unlink(img_dir)  # older exports linked the whole folder
+        os.makedirs(img_dir, exist_ok=True)
+        for r in frames:
+            link = os.path.join(img_dir, os.path.basename(r["image"]))
+            if not os.path.lexists(link):
+                os.symlink(os.path.relpath(os.path.join(clip_dir, r["image"]), img_dir), link)
 
     ybox = lambda c, x0, y0, x1, y1: f"{c} {(x0 + x1) / 2 / W:.6f} {(y0 + y1) / 2 / H:.6f} {(x1 - x0) / W:.6f} {(y1 - y0) / H:.6f}"
     for r in frames:
@@ -149,7 +156,9 @@ def write_yolo(clip_dir, clip, frames) -> None:
             if x1 - x0 > 0.5 and y1 - y0 > 0.5:
                 det.append(ybox(2, x0, y0, x1, y1))
         for hp in r["hoops"]:
-            x0, y0, x1, y1 = hp["bbox"]
+            if hp.get("visible_pixels") == 0:
+                continue
+            x0, y0, x1, y1 = hp.get("bbox_visible") or hp["bbox"]
             if x1 - x0 >= 2 and y1 - y0 >= 2:
                 det.append(ybox(3 if hp["category"] == "rim" else 4, x0, y0, x1, y1))
 
@@ -164,9 +173,9 @@ def write_yolo(clip_dir, clip, frames) -> None:
                          ("pose", "\n".join(pose) + ("\n" if pose else "")), ("court", court_txt)):
             Path(base, sub, "labels", name).write_text(txt)
 
-    Path(base, "detect", "data.yaml").write_text("path: .\ntrain: images\nval: images\nnames:\n" + "".join(f"  {i}: {n}\n" for i, n in enumerate(DET_CLASSES)))
-    Path(base, "pose", "data.yaml").write_text(f"path: .\ntrain: images\nval: images\nkpt_shape: [17, 3]\nflip_idx: {json.dumps(COCO17_FLIP)}\nnames:\n  0: player\n  1: referee\n")
-    Path(base, "court", "data.yaml").write_text(f"path: .\ntrain: images\nval: images\nkpt_shape: [33, 3]\nflip_idx: {json.dumps(ROBOFLOW33_FLIP)}\nnames:\n  0: court\n")
+    Path(base, "detect", "data.yaml").write_text("train: images\nval: images\nnames:\n" + "".join(f"  {i}: {n}\n" for i, n in enumerate(DET_CLASSES)))
+    Path(base, "pose", "data.yaml").write_text(f"train: images\nval: images\nkpt_shape: [17, 3]\nflip_idx: {json.dumps(COCO17_FLIP)}\nnames:\n  0: player\n  1: referee\n")
+    Path(base, "court", "data.yaml").write_text(f"train: images\nval: images\nkpt_shape: [33, 3]\nflip_idx: {json.dumps(ROBOFLOW33_FLIP)}\nnames:\n  0: court\n")
 
 
 def write_mot(clip_dir, clip, frames) -> None:
@@ -247,19 +256,31 @@ def write_events(clip_dir, clip, frames) -> None:
 
 
 def write_ava(clip_dir, clip, frames, stride=None) -> None:
+    """AVA person-action boxes.
+
+    `actions.csv` follows AVA v2.2 exactly: one keyframe per whole second with an integer timestamp (AVA loaders
+    parse the timestamp with `int()`). The denser 5 Hz keyframes are kept in `actions_5hz.csv` (fractional seconds)."""
     d = os.path.join(clip_dir, "labels", "ava")
     os.makedirs(d, exist_ok=True)
     W, H, fps = clip["width"], clip["height"], clip["fps"]
-    rows = []
-    for r in frames[::stride or max(1, int(round(fps / 5)))]:
-        ts = r["frame"] / fps
+
+    def rows_for(r, ts_fmt):
+        out = []
         for o in r["objects"]:
             if o["in_view"] and o["bbox"][2] - o["bbox"][0] >= 2:
                 x0, y0, x1, y1 = o["bbox"]
                 for lab in [o["movement"]] + ([o["action"]] if o["action"] else []):
-                    rows.append(f"{clip['clip_id']},{ts:.3f},{x0 / W:.4f},{y0 / H:.4f},{x1 / W:.4f},{y1 / H:.4f},"
-                                f"{AVA_ACTIONS.index(lab) + 1},{o['track_id']}")
-    Path(d, "actions.csv").write_text("\n".join(rows) + "\n")
+                    out.append(f"{clip['clip_id']},{ts_fmt},{x0 / W:.4f},{y0 / H:.4f},{x1 / W:.4f},{y1 / H:.4f},"
+                               f"{AVA_ACTIONS.index(lab) + 1},{o['track_id']}")
+        return out
+
+    dense = [row for r in frames[::stride or max(1, int(round(fps / 5)))] for row in rows_for(r, f"{r['frame'] / fps:.3f}")]
+    by_frame, per_second = {r["frame"]: r for r in frames}, []
+    for sec in range(int(math.floor((len(frames) - 1) / fps)) + 1 if frames else 0):
+        if (r := by_frame.get(int(round(sec * fps)))) is not None:
+            per_second += rows_for(r, str(sec))
+    Path(d, "actions.csv").write_text("\n".join(per_second) + "\n")
+    Path(d, "actions_5hz.csv").write_text("\n".join(dense) + "\n")
     Path(d, "action_list.pbtxt").write_text("".join(
         f'label {{\n  name: "{n}"\n  label_id: {i + 1}\n  label_type: PERSON_MOVEMENT\n}}\n' for i, n in enumerate(AVA_ACTIONS)))
 
@@ -299,16 +320,10 @@ def write_court_masks(clip_dir, clip, frames, *, inst_cache=None, mask_store: In
                     cv2.polylines(img, segs, False, 255, lw)
         return warp_radial(img, K, cam.get("dist_coeffs"), nearest=True)
 
-    unique_cams, cam_keys = {}, []
-    for r in frames:
-        cam = r["camera"]
+    def _key(cam):
         dc = cam.get("dist_coeffs")
-        key = (np.asarray(cam["K"], np.float64).tobytes(), np.asarray(cam["R"], np.float64).tobytes(),
-               np.asarray(cam["t"], np.float64).tobytes(), np.asarray(dc, np.float64).tobytes() if dc is not None else b"")
-        cam_keys.append(key)
-        unique_cams.setdefault(key, cam)
-    keys_l = list(unique_cams)
-    pose_cache = dict(zip(keys_l, parallel_map(_render_lines, [unique_cams[k] for k in keys_l])))
+        return (np.asarray(cam["K"], np.float64).tobytes(), np.asarray(cam["R"], np.float64).tobytes(),
+                np.asarray(cam["t"], np.float64).tobytes(), np.asarray(dc, np.float64).tobytes() if dc is not None else b"")
 
     def _one(pair):
         r, key = pair
@@ -322,7 +337,18 @@ def write_court_masks(clip_dir, clip, frames, *, inst_cache=None, mask_store: In
             m = np.where(inst == floor_val, m, 0).astype(np.uint8)
         Image.fromarray(m).save(os.path.join(d, f"lines_{img_id:04d}.png"), compress_level=1)
 
-    parallel_map(_one, list(zip(frames, cam_keys)))
+    # Line rasters are cached per unique camera pose, but only within a bounded batch of frames: a moving camera has
+    # a new pose every frame, and caching all of them would hold one full-resolution mask per frame in memory.
+    batch = 64
+    for b0 in range(0, len(frames), batch):
+        chunk = frames[b0:b0 + batch]
+        keys = [_key(r["camera"]) for r in chunk]
+        uniq = {}
+        for k, r in zip(keys, chunk):
+            uniq.setdefault(k, r["camera"])
+        pose_cache = dict(zip(uniq, parallel_map(_render_lines, list(uniq.values()))))
+        parallel_map(_one, list(zip(chunk, keys)))
+
 
 
 def write_crops(clip_dir, clip, frames, stride=5, min_h=40) -> None:

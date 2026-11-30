@@ -42,12 +42,17 @@ if [ "$DATA_ONLY" -eq 0 ]; then
 fi
 
 # 2) CC0 MakeHuman asset packs (skins, hair, eyebrows, eyelashes, eyes, sneakers)
-for p in makehuman_system_assets skins01 skins02 hair01; do
-  f="${p}_cc0.zip"
+# sha256 pins (same as docker/Dockerfile): a changed or truncated download fails instead of baking odd assets.
+for ps in "makehuman_system_assets:b542127a8e25547c7c29c19f2d1d2adb9a664c80396ecd694095dbc8028a0107" \
+          "skins01:7495ab99287053bd19ff1636114e64b608994d9f7437fea6cc75ea387f96dba9" \
+          "skins02:1613f1ef3afca53094511d26620ed7cf1d2dedc29ed3d384d60bdebe250698ae" \
+          "hair01:49445d69848a313ec41a9970f6a0fe4bcf925c9f1c6ef40a76f119c2e07940c9"; do
+  p="${ps%%:*}"; sum="${ps#*:}"; f="${p}_cc0.zip"
   if [ ! -f "${ASSETS}/mh_packs/$f" ]; then
     curl -fL -o "${ASSETS}/mh_packs/$f" "https://files.makehumancommunity.org/asset_packs/$p/$f" \
       || curl -fL -o "${ASSETS}/mh_packs/$f" "https://files2.makehumancommunity.org/asset_packs/$p/$f"
   fi
+  echo "${sum}  ${ASSETS}/mh_packs/$f" | sha256sum -c - || { rm -f "${ASSETS}/mh_packs/$f"; exit 1; }
   unzip -qo "${ASSETS}/mh_packs/$f" -d "${ASSETS}/mh_data/data"
 done
 

@@ -33,7 +33,9 @@ _EXPORTS = {
     "verify_clip": (".export.verify", "verify_clip"),
 }
 
-__all__ = sorted(_EXPORTS)
+__all__ = [  # static list (not computed) so linters and IDEs can read it; must match _EXPORTS
+    "BulkSpec", "Clip", "ClipConfig", "LocalBackend", "TASKS", "export_shards", "generate_clip", "generate_dataset", "get_backend", "plan_bulk", "relabel_clip", "run_bulk", "simulate", "slice_clip", "verify_clip",
+]
 
 
 def __getattr__(name: str):

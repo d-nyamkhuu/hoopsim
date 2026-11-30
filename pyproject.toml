@@ -55,6 +55,9 @@ hoopsim = "hoopsim.cli:main"
 [tool.setuptools.packages.find]
 include = ["hoopsim*"]
 
+[tool.setuptools.package-data]
+"hoopsim.assets" = ["fonts/*"]
+
 [tool.ruff]
 target-version = "py313"
 line-length = 140

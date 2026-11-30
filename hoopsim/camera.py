@@ -82,25 +82,72 @@ def undistort_pixels(K, uv, coeffs):
     return K[:2, 2] + delta * _inverse_radial_scale(rd, coeffs)
 
 
+def overscan_padding(shape, K):
+    """Symmetric border (px, py) by which a raster exceeds the W x H frame that K describes (cx = W/2, cy = H/2).
+
+    Overscanned pinhole renders keep K for the central crop; any other shape is treated as unpadded (0, 0)."""
+    height, width = shape[:2]
+    out_w, out_h = int(round(2.0 * float(K[0, 2]))), int(round(2.0 * float(K[1, 2])))
+    px, py = width - out_w, height - out_h
+    if px < 0 or py < 0 or px % 2 or py % 2 or abs(2.0 * float(K[0, 2]) - out_w) > 1e-6 or abs(2.0 * float(K[1, 2]) - out_h) > 1e-6:
+        return 0, 0
+    return px // 2, py // 2
+
+
+def overscan_margin(Ks, coeffs, width, height, *, pad=2):
+    """Pinhole border (mx, my) in pixels so `warp_radial` never samples outside an overscanned render.
+
+    `Ks`/`coeffs` are per-frame intrinsics and radial coefficients; the result covers every frame."""
+    if coeffs is None:
+        return 0, 0
+    xs = np.arange(width, dtype=np.float64) + 0.5
+    ys = np.arange(height, dtype=np.float64) + 0.5
+    border = np.concatenate([np.c_[xs, np.full(width, ys[0])], np.c_[xs, np.full(width, ys[-1])],
+                             np.c_[np.full(height, xs[0]), ys], np.c_[np.full(height, xs[-1]), ys]])
+    need_x = need_y = 0.0
+    seen = set()
+    for K, c in zip(np.asarray(Ks, np.float64), np.asarray(coeffs, np.float64)):
+        if not np.any(c):
+            continue
+        key = (K.tobytes(), c.tobytes())
+        if key in seen:
+            continue
+        seen.add(key)
+        fx, fy, cx, cy = K[0, 0], K[1, 1], K[0, 2], K[1, 2]
+        x, y = (border[:, 0] - cx) / fx, (border[:, 1] - cy) / fy
+        ratio = _inverse_radial_scale(np.hypot(x, y)[:, None], c)[:, 0]
+        u, v = cx + fx * x * ratio, cy + fy * y * ratio
+        need_x = max(need_x, -float(u.min()), float(u.max()) - width)
+        need_y = max(need_y, -float(v.min()), float(v.max()) - height)
+    if need_x <= 0 and need_y <= 0:
+        return 0, 0
+    return int(math.ceil(max(need_x, 0.0))) + pad, int(math.ceil(max(need_y, 0.0))) + pad
+
+
 def warp_radial(pixels, K, coeffs, *, nearest=False):
-    """Sample the pinhole raster at inverse-distorted output pixel centres (corner-origin UV)."""
+    """Sample the pinhole raster at inverse-distorted output pixel centres (corner-origin UV).
+
+    `pixels` may be an overscanned render (symmetric border around the W x H frame of K, see `overscan_padding`):
+    the output is always the W x H frame, sampled from the border where the barrel lens reaches beyond the frame."""
+    ox, oy = overscan_padding(pixels.shape, K)
     if coeffs is None or not np.any(coeffs):
-        return pixels
+        return pixels if not (ox or oy) else pixels[oy:pixels.shape[0] - oy, ox:pixels.shape[1] - ox]
     import cv2
-    height, width = pixels.shape[:2]
+    full_h, full_w = pixels.shape[:2]
+    height, width = full_h - 2 * oy, full_w - 2 * ox
     fx, fy, cx, cy = float(K[0, 0]), float(K[1, 1]), float(K[0, 2]), float(K[1, 2])
     x = (np.arange(width, dtype=np.float64) + 0.5 - cx) / fx
     y = (np.arange(height, dtype=np.float64)[:, None] + 0.5 - cy) / fy
     rd_max = math.hypot(max(abs(x[0]), abs(x[-1])), max(abs(float(y[0, 0])), abs(float(y[-1, 0])))) * 1.001
     rd_lut = np.linspace(0.0, rd_max, 2048)
     ratio = np.interp(np.hypot(x, y), rd_lut, _inverse_radial_scale(rd_lut, coeffs))
-    u, v = cx + fx * x * ratio, cy + fy * y * ratio
-    valid = (u >= 0) & (u < width) & (v >= 0) & (v < height)
+    u, v = cx + fx * x * ratio + ox, cy + fy * y * ratio + oy
+    valid = (u >= 0) & (u < full_w) & (v >= 0) & (v < full_h)
     if nearest:
         mx, my = np.where(valid, np.floor(u), -1.0).astype(np.float32), np.where(valid, np.floor(v), -1.0).astype(np.float32)
         return cv2.remap(pixels, mx, my, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-    mx = np.where(valid, np.clip(u - 0.5, 0.0, width - 1.0), -1.0).astype(np.float32)
-    my = np.where(valid, np.clip(v - 0.5, 0.0, height - 1.0), -1.0).astype(np.float32)
+    mx = np.where(valid, np.clip(u - 0.5, 0.0, full_w - 1.0), -1.0).astype(np.float32)
+    my = np.where(valid, np.clip(v - 0.5, 0.0, full_h - 1.0), -1.0).astype(np.float32)
     return cv2.remap(pixels, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
 
 
@@ -115,7 +162,9 @@ def project(K, R, t, X, dist_coeffs=None):
 def floor_homography(K, R, t):
     """Homography mapping court floor (x, y, 1) [metres] -> image pixels."""
     Hm = K @ np.stack([R[:, 0], R[:, 1], t], 1)
-    return Hm / Hm[2, 2]
+    # Hm[2, 2] is the depth of the court origin; when it is ~0 (origin on the camera's focal plane) normalise by
+    # the matrix norm instead of dividing by ~0 (a homography is only defined up to scale).
+    return Hm / Hm[2, 2] if abs(Hm[2, 2]) > 1e-6 else Hm / np.linalg.norm(Hm)
 
 
 class Spring:

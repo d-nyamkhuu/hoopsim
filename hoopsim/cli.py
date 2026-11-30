@@ -99,9 +99,29 @@ def _backend_opts(a) -> dict:
     return dict(workers=a.workers, gpus=a.gpus)
 
 
+# CLI dest -> ClipConfig field for flags that map onto a bulk recipe's base clip config.
+_BASE_FIELDS = {
+    "duration": "duration", "fps": "fps", "court": "court", "start": "start", "outcomes": "outcomes",
+    "weights": "outcome_weights", "defense": "defense", "camera": "camera", "cameras": "cameras", "env": "environment",
+    "require_event": "required_event", "max_event_attempts": "max_event_attempts", "renderer": "renderer",
+    "quality": "quality", "width": "width", "height": "height", "samples": "samples", "motion_blur": "motion_blur",
+    "lens_distortion": "lens_distortion", "save_blend": "save_blend", "no_overlay": "overlay",
+    "prune_intermediates": "prune_intermediates", "drop_frames": "keep_frames", "blender": "blender_cmd",
+    "pace": "pace", "no_mpfb": "mpfb", "no_render": "render", "video_only": "video_only",
+    "keep_intermediates": "prune_intermediates", "overlay": "overlay",
+}
+
+
+def _explicit_dests(parser: argparse.ArgumentParser, argv: list[str]) -> set[str]:
+    """Dests of the options literally present on the command line (so recipe values are only overridden on request)."""
+    present = {tok.split("=", 1)[0] for tok in argv if tok.startswith("--")}
+    return {act.dest for act in parser._actions if any(o in present for o in act.option_strings)}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="hoopsim", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    subparsers = {}
     for name, hlp, extra in (
         ("generate", "render one clip + labels", [("--video-only", dict(action="store_true", help="skip label rendering, export and overlay"))]),
         ("dataset", "render N randomized clips and merge labels", [
@@ -112,7 +132,8 @@ def main(argv=None):
         ("bulk", "plan & run stratified multi-hour batch generation with resume and sharded exports", _BULK_ARGS),
         ("simulate", "engine only (3D ground truth + events, no rendering)", []),
     ):
-        p = sub.add_parser(name, help=hlp)
+        # allow_abbrev=False: `bulk --spec` detects explicitly passed flags by their exact spelling.
+        p = subparsers[name] = sub.add_parser(name, help=hlp, allow_abbrev=False)
         p.add_argument("--out", required=True)
         for flag, kw in extra + _COMMON_ARGS:
             p.add_argument(flag, **kw)
@@ -129,9 +150,16 @@ def main(argv=None):
         p = sub.add_parser(name, help=hlp)
         for flag, kw in args:
             p.add_argument(flag, **kw)
+    argv = list(sys.argv[1:] if argv is None else argv)
     a = ap.parse_args(argv)
 
     if a.cmd in ("generate", "simulate", "dataset", "bulk"):
+        if a.weights:
+            try:
+                if not isinstance(json.loads(a.weights), dict):
+                    raise ValueError("not a JSON object")
+            except ValueError as exc:
+                ap.error(f"--weights must be a JSON object of outcome weights: {exc}")
         if a.cameras and (len(set(a.cameras)) != len(a.cameras) or any(v not in _CAM_CHOICES for v in a.cameras)):
             ap.error("--cameras requires distinct supported camera names")
         if a.max_event_attempts < 1:
@@ -182,66 +210,53 @@ def main(argv=None):
                                  resume=a.resume, backend_opts=_backend_opts(a))
         return 0 if len(clips) == a.n else 1
     if a.cmd == "bulk":
+        explicit = _explicit_dests(subparsers["bulk"], argv)
         try:
             if a.spec:
+                # A JSON recipe is the baseline; only flags typed on the command line override it.
                 spec = BulkSpec.from_json(a.spec, out_dir=a.out)
-                base = spec.base
+                full = _cfg(a, render=not a.no_render)
+                base_over = {f: getattr(full, f) for d, f in _BASE_FIELDS.items() if d in explicit}
+                if "no_overlay" in explicit:
+                    base_over["overlay"] = False
+                if "overlay" in explicit:
+                    base_over["overlay"] = True
+                if "keep_intermediates" in explicit:
+                    base_over["prune_intermediates"] = False
+                elif "prune_intermediates" in explicit:
+                    base_over["prune_intermediates"] = True
+                if "no_mpfb" in explicit or "no_render" in explicit:
+                    base_over["mpfb"] = not a.no_mpfb and not a.no_render
+                over = {"base": replace(spec.base, **base_over)} if base_over else {}
             else:
                 base = _cfg(a, render=not a.no_render, overlay=a.overlay,
                             prune_intermediates=not a.keep_intermediates,
                             mpfb=not a.no_mpfb and not a.no_render)
-                spec = BulkSpec(out_dir=a.out, base=base)
-            # Apply explicit CLI overrides onto either fresh or JSON-loaded spec.
-            over = {}
-            if a.hours is not None:
-                over["hours"] = a.hours
-            if a.n is not None:
-                over["n_clips"] = a.n
-            if a.seed:
-                over["seed0"] = a.seed
-            if a.splits is not None:
-                over["splits"] = parse_splits(a.splits)
-            if a.split_ratios is not None:
-                over["split_ratios"] = parse_mix(a.split_ratios)
-            if a.split_seed_stride != 1_000_000:
-                over["split_seed_stride"] = a.split_seed_stride
-            if a.env_mix is not None:
-                over["env_mix"] = parse_mix(a.env_mix)
-            if a.camera_mix is not None:
-                over["camera_mix"] = parse_mix(a.camera_mix)
-            if a.event_mix is not None:
-                over["event_mix"] = parse_mix(a.event_mix)
-            if a.court_mix is not None:
-                over["court_mix"] = parse_mix(a.court_mix)
-            if a.defense_mix is not None:
-                over["defense_mix"] = parse_mix(a.defense_mix)
-            if a.tasks is not None:
-                over["tasks"] = [t.strip() for t in a.tasks.split(",") if t.strip()]
-            if a.formats is not None:
-                over["formats"] = [f.strip() for f in a.formats.split(",") if f.strip()]
-            if a.spec:
-                base_over = {}
-                if a.no_render:
-                    base_over["render"] = False
-                if a.video_only:
-                    base_over["video_only"] = True
-                if a.drop_frames:
-                    base_over["keep_frames"] = False
-                if a.keep_intermediates:
-                    base_over["prune_intermediates"] = False
-                if a.overlay:
-                    base_over["overlay"] = True
-                if a.cameras is not None:
-                    base_over["cameras"] = a.cameras
-                if base_over:
-                    over["base"] = replace(base, **base_over)
-            over.update(shard_size=a.shard_size, webdataset=a.webdataset, merge=not a.no_merge,
-                        resume=not a.no_resume, retries=a.retries)
+                spec, over = BulkSpec(out_dir=a.out, base=base), {}
+                explicit |= {"shard_size", "webdataset", "no_merge", "no_resume", "retries", "split_seed_stride"}
+            for dest, field_name, value in (
+                ("hours", "hours", a.hours), ("n", "n_clips", a.n), ("seed", "seed0", a.seed),
+                ("splits", "splits", a.splits and parse_splits(a.splits)),
+                ("split_ratios", "split_ratios", a.split_ratios and parse_mix(a.split_ratios)),
+                ("split_seed_stride", "split_seed_stride", a.split_seed_stride),
+                ("env_mix", "env_mix", a.env_mix and parse_mix(a.env_mix)),
+                ("camera_mix", "camera_mix", a.camera_mix and parse_mix(a.camera_mix)),
+                ("event_mix", "event_mix", a.event_mix and parse_mix(a.event_mix)),
+                ("court_mix", "court_mix", a.court_mix and parse_mix(a.court_mix)),
+                ("defense_mix", "defense_mix", a.defense_mix and parse_mix(a.defense_mix)),
+                ("tasks", "tasks", a.tasks and [t.strip() for t in a.tasks.split(",") if t.strip()]),
+                ("formats", "formats", a.formats and [f.strip() for f in a.formats.split(",") if f.strip()]),
+                ("shard_size", "shard_size", a.shard_size), ("webdataset", "webdataset", a.webdataset),
+                ("no_merge", "merge", not a.no_merge), ("no_resume", "resume", not a.no_resume),
+                ("retries", "retries", a.retries),
+            ):
+                if dest in explicit:
+                    over[field_name] = value
             spec = replace(spec, **over)
-            res = run_bulk(spec, backend="local", backend_opts=_backend_opts(a),
-                           dry_run=a.dry_run, shards_only=a.shards_only)
+            spec.validate()
         except ValueError as exc:
             ap.error(str(exc))
+        res = run_bulk(spec, backend="local", backend_opts=_backend_opts(a), dry_run=a.dry_run, shards_only=a.shards_only)
         return 0 if res.get("failed", 0) == 0 else 1
     return 1
 

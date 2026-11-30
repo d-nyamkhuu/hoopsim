@@ -7,6 +7,7 @@ import numpy as np
 
 from .events import OFFICIATING_STARTS, SHOWCASES
 from .game import _u, ang as _ang
+from .tactics import step_chance
 
 PHASE_STARTS = ["pregame_warmup", "tipoff", "timeout", "break", "period_end", "game_end"]
 TACTICAL_STARTS = {"pnr": "pnr", "dho": "dho", "pindown": "pindown", "horns_split": "horns",
@@ -203,7 +204,7 @@ def tipoff(g):
         for p in g.players:
             if p.pid not in greeted and not p.act_locked and np.linalg.norm(p.vel) <= 0.35:
                 for q in g.players:
-                    if q.team != p.team and np.linalg.norm(q.pos - p.pos) < 1.2 and rng.random() < 0.05:
+                    if q.team != p.team and np.linalg.norm(q.pos - p.pos) < 1.2 and rng.random() < step_chance(0.05, g.dt):
                         p.set_action("clap", g.t)
                         greeted.add(p.pid)
                         g.event("handshake", p.team, p.pid, q.pid, xy=p.pos)

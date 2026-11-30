@@ -13,7 +13,9 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 LIGHT, DARK = (0.97, 0.97, 0.95), (0.05, 0.05, 0.07)
 WHITE, BLACK = (0.97, 0.97, 0.97), (0.04, 0.04, 0.05)
 SILVER, GOLD = (0.72, 0.74, 0.77), (0.88, 0.68, 0.16)
+VENDORED_FONT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "DejaVuSans-Bold.ttf")
 FONT_CANDIDATES = (
+    VENDORED_FONT,  # shipped with the package so textures do not depend on the host's fonts
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
@@ -33,10 +35,18 @@ def load_font(size: int):
         import matplotlib
         return ImageFont.truetype(os.path.join(os.path.dirname(matplotlib.__file__), "mpl-data", "fonts", "ttf", "DejaVuSans-Bold.ttf"), size)
     except Exception:
+        _warn_default_font()
         try:
             return ImageFont.load_default(size)
         except TypeError:
             return ImageFont.load_default()
+
+
+@lru_cache(maxsize=1)
+def _warn_default_font() -> None:
+    import warnings
+    warnings.warn(f"hoopsim: no TrueType font found (expected {VENDORED_FONT}); falling back to PIL's default font, "
+                  "so rendered text will differ from other hosts", RuntimeWarning, stacklevel=3)
 
 
 def embolden_width(f, px: int) -> int:

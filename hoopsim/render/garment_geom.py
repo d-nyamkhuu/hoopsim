@@ -369,6 +369,31 @@ def _shell_geometry(V, N, counts, fv, fuv, uvs, face_ids, off, surface, skin_wei
     return (verts, weights, seam_ease, polys, fu), skin_patch
 
 
+def _dominant_bone(n_verts, w_vert, w_bone, w_val):
+    """Per-vertex bone with the largest weight (-1 if unweighted); ties go to the later weight entry.
+
+    Each vertex is written exactly once, so the result does not depend on NumPy's handling of repeated indices."""
+    w_vert = np.asarray(w_vert)
+    dom = np.full(n_verts, -1)
+    if not len(w_vert):
+        return dom
+    order = np.lexsort((np.arange(len(w_vert)), np.asarray(w_val), w_vert))  # by vertex, then weight, then entry index
+    last = order[np.r_[w_vert[order][1:] != w_vert[order][:-1], True]]
+    dom[w_vert[last]] = np.asarray(w_bone)[last]
+    return dom
+
+
+def _compact_vertices(n_verts, faces):
+    """Drop vertices no face references: returns (kept old indices in original order, faces with remapped indices)."""
+    used = np.zeros(n_verts, bool)
+    for f in faces:
+        used[np.asarray(f, np.int64)] = True
+    keep = np.flatnonzero(used)
+    remap = np.full(n_verts, -1, np.int64)
+    remap[keep] = np.arange(len(keep))
+    return keep, [tuple(int(i) for i in remap[np.asarray(f, np.int64)]) for f in faces]
+
+
 def _body_geometry(V, skin_weights, faces, face_uvs, face_mat, kept, skin_patch):
     body_faces, body_uv, body_mats, verts, weights = [faces[i] for i in kept], [face_uvs[i] for i in kept], face_mat[kept], V, skin_weights
     if skin_patch is not None:
@@ -387,10 +412,7 @@ class _Regions:
 
     def __init__(self, d, V, s):
         self.names, self.V, self.s, self.sock_limit = [str(n) for n in d["bone_names"]], V, s, {}
-        order = np.argsort(d["w_val"], kind="stable")
-        dom = np.full(len(V), -1)
-        dom[d["w_vert"][order]] = d["w_bone"][order]
-        self.dom = np.array(self.names + [""])[dom]
+        self.dom = np.array(self.names + [""])[_dominant_bone(len(V), d["w_vert"], d["w_bone"], d["w_val"])]
         self.heads, self.tails = dict(zip(self.names, d["bone_heads"] * s)), dict(zip(self.names, d["bone_tails"] * s))
         self.counts, self.fv, self.fmat = d["face_counts"], d["face_verts"], d["face_mat"]
         self.starts = np.r_[0, np.cumsum(self.counts)[:-1]]

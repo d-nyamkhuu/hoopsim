@@ -15,7 +15,7 @@ from hoopsim.core.paths import resolve_asset_tex
 from hoopsim.render.bl_dsl import (
     ShaderGraph, add_batched_weights, bind_vertex_weights, fill_mesh, get_verts, link_shape_key_action,
 )
-from hoopsim.render.garment_geom import _neckline_distance, _nrm, _shoe_weights, _sock_cuff_faces
+from hoopsim.render.garment_geom import _compact_vertices, _neckline_distance, _nrm, _shoe_weights, _sock_cuff_faces
 
 _CAP_UNDER = ("short01", "short02", "short04", "cortu_short_messy_hair")
 _CARD_ROUGH = {"hair": 0.55, "eyebrows": 0.7, "eyelashes": 0.6}
@@ -75,17 +75,23 @@ def _merge_skinned(name, obs, arm, col, *, tag_decal=False):
         nv, nl, np_ = len(me.vertices), len(me.loops), len(me.polygons)
         if nv == 0 or np_ == 0:
             continue
-        verts_l.append(get_verts(me))
-        if has_sk:
-            for kb in me.shape_keys.key_blocks:
-                sko = np.empty(nv * 3, np.float32)
-                kb.data.foreach_get("co", sko)
-                sk_co[kb.name].append(sko.reshape(-1, 3))
         lv, pc, mi = np.empty(nl, np.int32), np.empty(np_, np.int32), np.empty(np_, np.int32)
         me.loops.foreach_get("vertex_index", lv)
         me.polygons.foreach_get("loop_total", pc)
         me.polygons.foreach_get("material_index", mi)
-        lv_l.append(lv + v_off)
+        # Loose (face-less) vertices are not carried over: they would sit unskinned at the rest pose.
+        used = np.zeros(nv, bool)
+        used[lv] = True
+        keep = np.flatnonzero(used)
+        remap = np.full(nv, -1, np.int32)
+        remap[keep] = np.arange(len(keep), dtype=np.int32)
+        verts_l.append(get_verts(me)[keep])
+        if has_sk:
+            for kb in me.shape_keys.key_blocks:
+                sko = np.empty(nv * 3, np.float32)
+                kb.data.foreach_get("co", sko)
+                sk_co[kb.name].append(sko.reshape(-1, 3)[keep])
+        lv_l.append(remap[lv] + v_off)
         counts_l.append(pc)
         if me.uv_layers:
             uv = np.empty(nl * 2, np.float32)
@@ -93,19 +99,22 @@ def _merge_skinned(name, obs, arm, col, *, tag_decal=False):
             uv_l.append(uv)
         else:
             uv_l.append(np.zeros(nl * 2, np.float32))
-        remap = []
+        slot_map = []
         for m in me.materials:
-            if id(m) not in mat_map:
-                mat_map[id(m)] = len(mats)
+            key = m.as_pointer() if m is not None else 0
+            if key not in mat_map:
+                mat_map[key] = len(mats)
                 mats.append(m)
-            remap.append(mat_map[id(m)])
-        mi_l.append(np.asarray(remap, np.int32)[np.clip(mi, 0, len(remap) - 1)] if remap else mi)
+            slot_map.append(mat_map[key])
+        mi_l.append(np.asarray(slot_map, np.int32)[np.clip(mi, 0, len(slot_map) - 1)] if slot_map else mi)
         gnames = {g.index: g.name for g in ob.vertex_groups}
         for vi, v in enumerate(me.vertices):
+            if not used[vi]:
+                continue
             for g in v.groups:
                 if (gn := gnames.get(g.group)) is not None and g.weight > 0.0:
-                    vg_w.setdefault(gn, []).append((v_off + vi, float(g.weight)))
-        v_off += nv
+                    vg_w.setdefault(gn, []).append((v_off + int(remap[vi]), float(g.weight)))
+        v_off += len(keep)
     if not verts_l:
         return list(obs)
     me = bpy.data.meshes.new(name)
@@ -421,6 +430,9 @@ def _decal_patch(name, shell, cx, cz, w, h, facing, mat, arm, col, eps=0.004, nx
               + (" -> skipped" if len(faces) < 0.3 * nx * nz else ""))
     if len(faces) < 0.3 * nx * nz:
         return None
+    # Keep only vertices used by a face: rays that missed the cloth leave unweighted stand-ins at the rest pose.
+    keep, faces = _compact_vertices(len(verts), faces)
+    verts, uvs, wts, samples = [[seq[i] for i in keep] for seq in (verts, uvs, wts, samples)]
     me = bpy.data.meshes.new(name)
     fill_mesh(me, verts, faces)
     me.uv_layers.new(name="UVMap").data.foreach_set("uv", np.array([uvs[v] for q in faces for v in q], np.float32).ravel())

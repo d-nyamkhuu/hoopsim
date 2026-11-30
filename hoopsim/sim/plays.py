@@ -323,11 +323,34 @@ def game_script(g: Game):
     yield from play_loop(g, fast=start == "transition", hold=getattr(g, "warmup", 0.0) if start in ("halfcourt", "transition") else 0.0)
 
 
+def shot_clock_violation(g: Game):
+    """The shot clock ran out in live play: the same whistle / violation / turnover as the officiating showcase."""
+    off, h = g.shot_clock_team, g.holder()
+    actor = h if h is not None and h.team == off else g.nearest(g.ball.st.pos[:2], g.team(off))[0]
+    return _call_tov(g, off, actor, "shot_clock", released_before_buzzer=False)
+
+
+def _clocked(g: Game, gen):
+    """Run a live possession; a shot clock that runs out (no shot in the air) ends it in a violation."""
+    try:
+        while True:
+            try:
+                next(gen)
+            except StopIteration as stop:
+                return stop.value
+            if g.shot_clock_expired():
+                gen.close()
+                return shot_clock_violation(g)
+            yield
+    finally:
+        gen.close()
+
+
 def play_loop(g: Game, fast=False, hold=0.0):
     if hold > 0:
         yield from g.wait_until_t(g.t + hold, 5.0)
     while True:
-        res = yield from possession(g, fast=fast)
+        res = yield from _clocked(g, possession(g, fast=fast))
         fast = False
         if res is None:
             yield
@@ -348,7 +371,7 @@ def after_result(g: Game, res):
         yield from dead_ball(g, res)
         return False
     if kind in ("change", "rebound_def", "steal"):
-        g.possession, g.shot_clock = res["team"], g.c.shot_clock
+        g.possession = res["team"]      # the shot clock was reset when the team gained control (Game._update_shot_clock)
         g.event("possession_change", res["team"], res.get("player"), kind=kind)
         return kind == "steal" or g.rng.random() < 0.25
     return False
@@ -939,7 +962,7 @@ def inbound_after_make(g: Game, scored_team):
     g.release_all(defenders)
     yield from g.do_pass(inb, pg, kind="chest")
     g.release(inb)
-    g.shot_clock = g.c.shot_clock
+    g.reset_shot_clock(team=new)
     if (h := g.holder()) is not None:
         g.start_dribble(h)
 
@@ -971,7 +994,7 @@ def dead_ball(g: Game, res):
 def skip_to_halfcourt(g: Game, team):
     camera_cut(g, "next_possession")
     g.possession, g.dead_ball, g.ball.live, g.oob_check = team, False, True, True
-    g.shot_clock = g.c.shot_clock - float(g.rng.uniform(4, 8))
+    g.reset_shot_clock(g.c.shot_clock - float(g.rng.uniform(4, 8)), team)
     g.place_halfcourt(team)
     g.place_refs()
     for p in g.people:
@@ -989,6 +1012,8 @@ def sideline_inbound(g: Game, team, spot=None, frontcourt=None, cut=True):
     if g.start == "shot_clock_violation" and hasattr(g, "buzzer_deadline"):
         del g.buzzer_deadline
         g.shot_clock = g.c.shot_clock
+    # a new team gets a full clock, the same team keeps what is left; stopped until the throw-in is touched
+    g.reset_shot_clock(g.shot_clock if team == g.shot_clock_team else None, team, hold="inbound")
     spot = np.asarray(spot if spot is not None else [(side if frontcourt else -side) * rng.uniform(1, L - 3), rng.choice([-1, 1]) * W], float)
     out = (np.array([np.sign(spot[0]) * (L + 0.6), np.clip(spot[1], -W + 1, W - 1)]) if abs(spot[0]) > L - 1.0 and abs(spot[1]) < W - 1
            else np.array([np.clip(spot[0], -L + 1, L - 1), np.sign(spot[1] if abs(spot[1]) > 0.1 else 1) * (W + 0.6)]))
@@ -1019,6 +1044,8 @@ def sideline_inbound(g: Game, team, spot=None, frontcourt=None, cut=True):
     g.oob_check = True
     g.event("inbound", team, inb.pid, recv.pid, xy=inb.pos)
     yield from g.do_pass(inb, recv, kind=rng.choice(["chest", "overhead", "bounce"]))
+    if g.shot_clock_hold == "inbound":
+        g.shot_clock_hold = None
     if (h := g.holder()) is not None and h.team == team:
         g.start_dribble(h)
 

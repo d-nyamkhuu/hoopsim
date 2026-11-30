@@ -114,12 +114,17 @@ def _decode_instance(rgba: np.ndarray, palette: np.ndarray) -> np.ndarray:
 
 
 class InstanceMaskStore:
-    """Decodes ID-pass PNGs into `labels/masks/inst_*.png` with in-memory caching and disk fallback."""
+    """Decodes ID-pass PNGs into `labels/masks/inst_*.png`.
+
+    Memory stays O(1) in clip length: decoding keeps only per-frame summaries (pixel counts, visible boxes, COCO RLEs
+    of the labelled objects, and mask values at requested sample points). Exporters that need a whole mask read the
+    written PNG back (`get`). An explicit `cache` dict is still honoured for callers that pre-load masks."""
 
     def __init__(self, clip_dir: str, cache: dict | None = None):
         self.clip_dir = clip_dir
         self.masks_dir = os.path.join(clip_dir, "labels", "masks")
         self.cache = cache if cache is not None else {}
+        self.rles: dict[int, dict[int, dict]] = {}  # img_id -> {instance value: COCO RLE of its visible pixels}
 
     def get(self, img_id: int) -> np.ndarray | None:
         if img_id in self.cache:
@@ -130,19 +135,33 @@ class InstanceMaskStore:
                 return np.array(mf)
         return None
 
+    def rle(self, img_id: int, vid: int, bbox_visible=None) -> dict | None:
+        """COCO RLE of instance `vid` in frame `img_id` (precomputed during decode when available)."""
+        if img_id in self.rles:
+            return self.rles[img_id].get(vid)
+        inst = self.get(img_id)
+        return mask_rle(inst, vid, bbox_visible) if inst is not None else None
+
     def decode_all(self, T: int, palette: np.ndarray, gt: dict, frame_rects: list, want_ids: list[int],
-                   *, keep_in_cache: bool = True) -> list:
+                   *, keep_in_cache: bool = False, sample_points=None, rle_ids=()) -> list:
+        """Decode every ID frame; returns per frame `(None, removed, counts, bboxes, samples)`.
+
+        `sample_points(fi)` may return an `(N, 2)` float array of pixel positions whose mask values are returned in
+        `samples` (-1 outside the image). RLEs for `rle_ids` are stored in `self.rles`. The full mask is only kept
+        (in `self.cache`) when `keep_in_cache` is set."""
         os.makedirs(self.masks_dir, exist_ok=True)
         id_dir = os.path.join(self.clip_dir, "frames_id")
+        rle_ids = set(rle_ids)
 
         def _decode_one(fi: int):
             idp = os.path.join(id_dir, f"id_{fi + 1:04d}.png")
             if not os.path.exists(idp):
-                return fi, None, None, None, None
+                return fi, None, None, None, None, None, None
             with Image.open(idp) as im_f:
                 im = np.array(im_f.convert("RGBA"))
             coeffs = gt["dist_coeffs"][fi] if "dist_coeffs" in gt and np.any(gt["dist_coeffs"][fi]) else None
             inst = warp_radial(_decode_instance(im, palette), gt["cam_K"][fi], coeffs, nearest=True)
+            del im
             removed = None
             if fr_rect := frame_rects[fi]:
                 x0, y0, x1, y1 = fr_rect
@@ -151,18 +170,30 @@ class InstanceMaskStore:
                 covered[:] = 0
             Image.fromarray(inst).save(os.path.join(self.masks_dir, f"inst_{fi + 1:04d}.png"), compress_level=1)
             counts = np.bincount(inst.ravel(), minlength=256)
-            bboxes = {}
+            bboxes, rles = {}, {}
             for vid in want_ids:
                 if counts[vid]:
                     m = inst == vid
                     ys, xs = np.flatnonzero(m.any(axis=1)), np.flatnonzero(m.any(axis=0))
                     bboxes[vid] = (int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1)
-            return fi, inst, removed, counts, bboxes
+                    if vid in rle_ids and (rle := mask_rle(inst, vid, bboxes[vid])) is not None:
+                        rles[vid] = rle
+            samples = None
+            if sample_points is not None:
+                pts = np.asarray(sample_points(fi), float).reshape(-1, 2)
+                Hh, Ww = inst.shape
+                ok = (pts[:, 0] >= 0) & (pts[:, 0] < Ww) & (pts[:, 1] >= 0) & (pts[:, 1] < Hh)
+                samples = np.full(len(pts), -1, np.int16)
+                samples[ok] = inst[pts[ok, 1].astype(int), pts[ok, 0].astype(int)]
+            return fi, (inst if keep_in_cache else None), removed, counts, bboxes, rles, samples
 
         decoded = [None] * T
-        for fi, inst, removed, counts, bboxes in parallel_map(_decode_one, list(range(T))):
-            decoded[fi] = (inst, removed, counts, bboxes)
-            if keep_in_cache and inst is not None:
+        for fi, inst, removed, counts, bboxes, rles, samples in parallel_map(_decode_one, list(range(T))):
+            if counts is None:
+                continue
+            decoded[fi] = (None, removed, counts, bboxes, samples)
+            self.rles[fi + 1] = rles
+            if inst is not None:
                 self.cache[fi + 1] = inst
         return decoded
 
@@ -214,7 +245,8 @@ def _interactions(frames, contest_targets, pass_targets):
                 edges[fi].add(("passing", src, dst))
                 j = fi - 1
                 while pass_targets is None and j >= 0 and frames[j]["game"]["ball_holder"] == src:
-                    action = frames[j]["objects"][src]["action_raw"]
+                    prev = next((o for o in frames[j]["objects"] if o["track_id"] == src), None)
+                    action = prev["action_raw"] if prev is not None else ""
                     if not (action.startswith("pass_") or action == "inbound_pass"):
                         break
                     edges[j].add(("passing", src, dst))
@@ -341,7 +373,8 @@ def _ball_record(fi, gt, meta, court, rlf, K, R, t, coeffs, W, H, synchronized, 
     ball = dict(
         category="ball", track_id=100, xyz=_r(bp, 4), velocity=_r(gt["ball_vel"][fi], 3),
         uv=buv[0].tolist() if synchronized else _r(buv[0], 2), radius_px=round(rpx, 2), depth_m=round(float(bz[0]), 3),
-        in_frame=in_frame, visible_fraction=round(vis_frac, 3), visibility=int(vc in (1, 2)), tracknet_vc=vc,
+        in_frame=in_frame, visible_fraction=round(vis_frac, 3),
+        visibility=int(vc in (1, 2) and 0 <= buv[0, 0] < W and 0 <= buv[0, 1] < H), tracknet_vc=vc,
         blur_px=round(blur_px, 2), state=meta["ball_state"][fi], holder=int(gt["ball_holder"][fi]),
         bbox=_r(_clip_box(box, W, H)), bbox_amodal=_r(box),
     )
@@ -352,18 +385,31 @@ def _ball_record(fi, gt, meta, court, rlf, K, R, t, coeffs, W, H, synchronized, 
     return ball
 
 
-def _court_kp_set(xyz, K, R, t, coeffs, W, H, rect, inst):
+def _court_kp_uv(xyz, K, R, t, coeffs):
     pin, z = project(K, R, t, xyz)
-    uv, vs = distort_pixels(K, pin, coeffs), []
+    return pin, distort_pixels(K, pin, coeffs), z
+
+
+def _court_kp_set(xyz, K, R, t, coeffs, W, H, rect, samples):
+    """Court landmark pixels + COCO visibility. `samples` = instance-mask values at the landmark pixels (or None).
+
+    Floor landmarks (z = 0) are visible (2) only where the mask shows floor; anything else covering them (person,
+    ball, hoop, unlabelled scenery) makes them occluded (1). Raised landmarks (rims, backboard corners) are
+    occluded only by people and the ball."""
+    pin, uv, z = _court_kp_uv(xyz, K, R, t, coeffs)
+    vs = []
     for i in range(len(xyz)):
         x, y = uv[i]
         if z[i] <= 0 or not (0 <= x < W and 0 <= y < H and 0 <= pin[i, 0] < W and 0 <= pin[i, 1] < H):
             vs.append(0)
         elif rect and rect[0] <= x < rect[2] and rect[1] <= y < rect[3]:
             vs.append(1)
-        elif inst is not None:
-            v = inst[int(y), int(x)]
-            vs.append(1 if (1 <= v <= 100) or v == INST_VALUES["ball"] else 2)
+        elif samples is not None:
+            v = int(samples[i])
+            if abs(float(xyz[i][2])) < 1e-6:
+                vs.append(2 if v == INST_VALUES["floor"] else 1)
+            else:
+                vs.append(1 if (1 <= v <= 100) or v == INST_VALUES["ball"] else 2)
         else:
             vs.append(2)
     return uv, vs
@@ -379,6 +425,7 @@ def build_master(clip_dir, rendered: bool = True, *, inst_cache: dict | None = N
                                            "contest_targets", "pass_target", "dist_coeffs") if k in archive})
     rl_path = os.path.join(clip_dir, "render_labels.json")
     rl = json.loads(Path(rl_path).read_text()) if rendered and os.path.exists(rl_path) else None
+    rl_frames = {int(f.get("frame", i)): f for i, f in enumerate(rl["frames"])} if rl is not None else {}
     synchronized = len(meta.get("clip_config", {}).get("cameras") or []) > 1
     court = get_court(meta["court"], meta.get("hoop", {}).get("board_shape", "rect"))
     W, H, T, people = meta["width"], meta["height"], meta["n_frames"], meta["people_meta"]
@@ -401,12 +448,23 @@ def build_master(clip_dir, rendered: bool = True, *, inst_cache: dict | None = N
     store = mask_store or InstanceMaskStore(clip_dir, cache=inst_cache)
     os.makedirs(store.masks_dir, exist_ok=True)
     decoded_frames = [None] * T
+    kp_xyz = np.concatenate([rf_xyz, ext_xyz])
+
+    def _kp_pixels(fi):
+        coeffs = gt["dist_coeffs"][fi] if "dist_coeffs" in gt and np.any(gt["dist_coeffs"][fi]) else None
+        return _court_kp_uv(kp_xyz, gt["cam_K"][fi], gt["cam_R"][fi], gt["cam_t"][fi], coeffs)[1]
+
     if rl is not None:
+        obj_ids = [pm["pid"] + 1 for pm in people] + [INST_VALUES["ball"]]
         decoded_frames = store.decode_all(
             T, _instance_palette(rl["id_colors"]), gt, frame_rects,
-            [pm["pid"] + 1 for pm in people] + [INST_VALUES["ball"]],
-            keep_in_cache=(inst_cache is not None or mask_store is not None))
+            obj_ids + [INST_VALUES[k] for k in ("rim_L", "rim_R", "backboard_L", "backboard_R")],
+            keep_in_cache=inst_cache is not None, sample_points=_kp_pixels, rle_ids=obj_ids)
 
+    # Hoop parts that never show in the ID mask (glass backboards are excluded from the ID pass) cannot be measured:
+    # they keep amodal boxes and get no `visible_pixels`, instead of reading as "fully hidden".
+    in_id_pass = {key: any(d is not None and d[2][INST_VALUES[key]] for d in decoded_frames)
+                  for key in ("rim_L", "rim_R", "backboard_L", "backboard_R")}
     tracker, poss_team, out = GatherTracker(), gt["possession"], []
     for fi in range(T):
         K, R, t, cam_pos = gt["cam_K"][fi], gt["cam_R"][fi], gt["cam_t"][fi], gt["cam_pos"][fi]
@@ -440,12 +498,15 @@ def build_master(clip_dir, rendered: bool = True, *, inst_cache: dict | None = N
             tracker.update(held if held >= 0 else None, gt["foot_contact"][fi, held] if held >= 0 and "foot_contact" in gt else (), fi)
             gather, pivot, steps = tracker.start, tracker.pivot, int(tracker.steps)
 
-        inst, removed_pixels, inst_counts, inst_bboxes = decoded_frames[fi] if decoded_frames[fi] is not None else (None, None, None, None)
-        rlf = rl["frames"][fi]["objects"] if rl is not None else {}
+        inst, removed_pixels, inst_counts, inst_bboxes, kp_samples = (
+            decoded_frames[fi] if decoded_frames[fi] is not None else (None, None, None, None, None))
+        inst = True if inst_counts is not None else None  # record builders only need to know a mask exists
+        rlfr = rl_frames.get(fi, {})
+        rlf = rlfr.get("objects", {})
         rec["objects"] = [_person_record(fi, k, pm, gt, meta, rlf, K, R, t, coeffs, cam_pos, W, H, synchronized,
                                          held, gather, pivot, steps, inst, removed_pixels, inst_counts, inst_bboxes, fr_rect)
                           for k, pm in enumerate(people)]
-        rec["ignore_regions"] = _ignore_regions(rl["frames"][fi].get("sideline_people", []) if rl else [],
+        rec["ignore_regions"] = _ignore_regions(rlfr.get("sideline_people", []),
                                                 rec["objects"], K, R, t, coeffs, W, H, fr_rect)
         rec["ball"] = _ball_record(fi, gt, meta, court, rlf, K, R, t, coeffs, W, H, synchronized, inst, inst_counts, inst_bboxes, fr_rect)
         rec["hoops"] = []
@@ -454,11 +515,15 @@ def build_master(clip_dir, rendered: bool = True, *, inst_cache: dict | None = N
                 cat, side = key.split("_")
                 d = dict(category=cat, side=side, bbox=_r(_clip_box(r["bbox_amodal"], W, H)), bbox_amodal=_r(r["bbox_amodal"]),
                          occlusion=round(float(r.get("occlusion", 0)), 3), truncation=round(float(r.get("truncation", 0)), 3))
-                if inst is not None:
-                    d["visible_pixels"] = int(inst_counts[INST_VALUES[key]])
+                if inst is not None and in_id_pass[key]:
+                    d["visible_pixels"] = npx = int(inst_counts[INST_VALUES[key]])
+                    if npx:
+                        d["bbox_visible"] = [float(v) for v in inst_bboxes[INST_VALUES[key]]]
                 rec["hoops"].append(d)
         for name, xyz in (("court_kp_roboflow33", rf_xyz), ("court_kp_extended", ext_xyz)):
-            uv, vs = _court_kp_set(xyz, K, R, t, coeffs, W, H, fr_rect, inst)
+            n_rf = len(rf_xyz)
+            samp = None if kp_samples is None else (kp_samples[:n_rf] if name == "court_kp_roboflow33" else kp_samples[n_rf:])
+            uv, vs = _court_kp_set(xyz, K, R, t, coeffs, W, H, fr_rect, samp)
             rec[name] = dict(xy=_r(uv.ravel(), 2), vis=vs)
         out.append(rec)
 
