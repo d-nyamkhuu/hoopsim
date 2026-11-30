@@ -9,9 +9,9 @@ import numpy as np
 
 repo, clips = sys.argv[1], sys.argv[2:]
 sys.path.insert(0, repo)
-from hoopsim.core.skeleton import J  # noqa: E402
-from hoopsim.core.court import get_court  # noqa: E402
-from hoopsim.camera import intrinsics, look_rotation, opencv_extrinsics  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
+from sim2rim.core.court import get_court  # noqa: E402
+from sim2rim.camera import intrinsics, look_rotation, opencv_extrinsics  # noqa: E402
 
 AHEAD, SIDE, CAM_Z, FRAME_H = 2.6, 6.5, 1.35, 3.3
 
@@ -32,7 +32,7 @@ def cam_pos(c, pl):
     return np.r_[o + ahead * c["fwd"] + side * dist * c["lat"], z]
 
 
-from hoopsim.core.skeleton import BONES  # noqa: E402
+from sim2rim.core.skeleton import BONES  # noqa: E402
 
 
 def occlusion(c, pl):

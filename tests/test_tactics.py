@@ -9,23 +9,23 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from hoopsim.sim.action_capture import ALIASES, apply_capture, library, retarget
-from hoopsim.core.ball_surface import panel_height
-from hoopsim.assets.textures import BALL_DESIGNS, ball_texture
-from hoopsim.sim.motion import A, ActionState, Animator
-from hoopsim.broadcast import display_timeline
-from hoopsim.camera import CameraOperator, camera_arrays, project
-from hoopsim.core.court import get_court
-from hoopsim.sim.events import SHOWCASES, EventNotFound, event_selector, matching_event, preferred_start
-from hoopsim.sim.game import DRIBBLE_IMPACT, Ball, Game, PossessionPlan
-from hoopsim.export import ACTION_MAP, _decode_instance, _instance_palette
-from hoopsim.sim.physics import BallPhysics, BallState, plan_shot
-from hoopsim.sim.plays import _strip_direction, assign_marks, dead_ball, finish, free_throws, jump_ball, pick_and_roll, inbound_after_make
-from hoopsim.sim.scenarios import REST, timeout
-from hoopsim.pipeline import ClipConfig, generate_clip, human_variant
-from hoopsim.render.faces import gaze_angles
-from hoopsim.sim.runner import simulate
-from hoopsim.core.skeleton import Body, J, PoseParams, assemble
+from sim2rim.sim.action_capture import ALIASES, apply_capture, library, retarget
+from sim2rim.core.ball_surface import panel_height
+from sim2rim.assets.textures import BALL_DESIGNS, ball_texture
+from sim2rim.sim.motion import A, ActionState, Animator
+from sim2rim.broadcast import display_timeline
+from sim2rim.camera import CameraOperator, camera_arrays, project
+from sim2rim.core.court import get_court
+from sim2rim.sim.events import SHOWCASES, EventNotFound, event_selector, matching_event, preferred_start
+from sim2rim.sim.game import DRIBBLE_IMPACT, Ball, Game, PossessionPlan
+from sim2rim.export import ACTION_MAP, _decode_instance, _instance_palette
+from sim2rim.sim.physics import BallPhysics, BallState, plan_shot
+from sim2rim.sim.plays import _strip_direction, assign_marks, dead_ball, finish, free_throws, jump_ball, pick_and_roll, inbound_after_make
+from sim2rim.sim.scenarios import REST, timeout
+from sim2rim.pipeline import ClipConfig, generate_clip, human_variant
+from sim2rim.render.faces import gaze_angles
+from sim2rim.sim.runner import simulate
+from sim2rim.core.skeleton import Body, J, PoseParams, assemble
 from tests.metrics import contact_skate, continuity, showcase_metrics
 
 
@@ -34,7 +34,7 @@ from tests.metrics import contact_skate, continuity, showcase_metrics
 class TacticalTests(unittest.TestCase):
     def test_seven_showcases_at_video_rate(self):
         from tests.metrics import TACTIC_SECONDS, tactical_metrics
-        from hoopsim.sim.scenarios import TACTICAL_STARTS
+        from sim2rim.sim.scenarios import TACTICAL_STARTS
 
         for start, seconds in TACTIC_SECONDS.items():
             with self.subTest(start=start):
@@ -118,7 +118,7 @@ class TacticalTests(unittest.TestCase):
                         self.assertTrue(changes.any())
 
     def test_pnr_coverages_and_three_reads(self):
-        from hoopsim.sim import plays
+        from sim2rim.sim import plays
 
         depth, pressure = {}, {}
         for coverage, outcome, read in (("drop", "make_jumper", "handler"), ("hedge", "make_three", "kickout"),
@@ -165,8 +165,8 @@ class TacticalTests(unittest.TestCase):
         self.assertGreater(pressure["hedge"] - pressure["switch"], 0.4)
 
     def test_live_set_selection_and_single_coverage_post_finishes(self):
-        from hoopsim.sim.game import OUTCOMES
-        from hoopsim.sim.plays import SET_SPOTS
+        from sim2rim.sim.game import OUTCOMES
+        from sim2rim.sim.plays import SET_SPOTS
 
         starts = set()
         for seed in (2, 6, 10, 13, 21, 44):

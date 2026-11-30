@@ -12,12 +12,12 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-from hoopsim.camera import floor_homography
-from hoopsim.cli import main as cli_main
-from hoopsim.export.bulk import BulkSpec, export_shards, plan_bulk, run_bulk
-from hoopsim.export.formats import write_ava
-from hoopsim.export.master import INST_VALUES, InstanceMaskStore, _court_kp_set, _instance_palette, mask_rle
-from hoopsim.pipeline import BlenderDaemon, ClipConfig, is_clip_done, run_blender
+from sim2rim.camera import floor_homography
+from sim2rim.cli import main as cli_main
+from sim2rim.export.bulk import BulkSpec, export_shards, plan_bulk, run_bulk
+from sim2rim.export.formats import write_ava
+from sim2rim.export.master import INST_VALUES, InstanceMaskStore, _court_kp_set, _instance_palette, mask_rle
+from sim2rim.pipeline import BlenderDaemon, ClipConfig, is_clip_done, run_blender
 from tests.test_bulk import _fake_rendered_clip
 
 
@@ -29,7 +29,7 @@ class BulkCliSpecTests(unittest.TestCase):
             seen["spec"] = spec
             return {}
 
-        with patch("hoopsim.cli.run_bulk", fake_run_bulk):
+        with patch("sim2rim.cli.run_bulk", fake_run_bulk):
             cli_main(argv)
         return seen["spec"]
 
@@ -138,7 +138,7 @@ class BlenderTimeoutTests(unittest.TestCase):
     def test_subprocess_timeout(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = ClipConfig(blender_cmd=f"{sys.executable} -c 'import time; time.sleep(30)'")
-            with patch.dict(os.environ, {"HOOPSIM_BLENDER_TIMEOUT": "1", "HOOPSIM_BLENDER_DAEMON": "0"}):
+            with patch.dict(os.environ, {"SIM2RIM_BLENDER_TIMEOUT": "1", "SIM2RIM_BLENDER_DAEMON": "0"}):
                 with self.assertRaises(TimeoutError):
                     run_blender(cfg, tmp)
 
@@ -156,7 +156,7 @@ class BlenderTimeoutTests(unittest.TestCase):
 
 class RigPoseSpeedupTests(unittest.TestCase):
     def test_skin_matches_add_at_reference_bit_for_bit(self):
-        from hoopsim.render.rig_pose import _skin
+        from sim2rim.render.rig_pose import _skin
 
         def reference(hand_mesh, transforms):  # the pre-optimisation implementation
             verts, names, bone_ids, vertex_ids, weights = hand_mesh
@@ -218,7 +218,7 @@ class LabelExportTests(unittest.TestCase):
                 y, x = rng.integers(0, 20), rng.integers(0, 30)
                 im[y:y + 15, x:x + 10, :3] = (255, 0, 0)
                 Image.fromarray(im).save(Path(tmp, "frames_id", f"id_{fi + 1:04d}.png"))
-            K = np.array([[50.0, 0, 30.0], [0, 50.0, 20.0], [0, 0, 1]])  # cx = W/2, cy = H/2 as hoopsim cameras
+            K = np.array([[50.0, 0, 30.0], [0, 50.0, 20.0], [0, 0, 1]])  # cx = W/2, cy = H/2 as sim2rim cameras
             gt = {"cam_K": np.tile(K, (3, 1, 1))}
             store = InstanceMaskStore(tmp)
             out = store.decode_all(3, _instance_palette(colors), gt, [None] * 3, [1, INST_VALUES["ball"]],

@@ -6,9 +6,9 @@ from collections import Counter
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hoopsim.sim.scenarios import SCENARIO_STARTS  # noqa: E402
-from hoopsim.sim.runner import simulate  # noqa: E402
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.sim.scenarios import SCENARIO_STARTS  # noqa: E402
+from sim2rim.sim.runner import simulate  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 
 EXPECT = {"pregame_warmup": ["warmup", "shot"], "tipoff": ["period_start", "jump_ball"], "timeout": ["timeout"],
           "break": ["break"], "period_end": ["period_end"], "game_end": ["game_end", "handshake"]}

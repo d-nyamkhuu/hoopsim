@@ -11,8 +11,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hoopsim.camera import project
-from hoopsim.core.skeleton import J
+from sim2rim.camera import project
+from sim2rim.core.skeleton import J
 from tools.review_nba_frames import PLAYS, source_timestamps
 
 # Pairs match basketball roles across the two camera views. Both simulations

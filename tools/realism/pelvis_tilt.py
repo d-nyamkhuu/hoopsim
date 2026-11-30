@@ -6,7 +6,7 @@ import numpy as np
 
 repo, clip, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 sys.path.insert(0, repo)
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 
 g = np.load(f"{clip}/gt.npz"); s = json.load(open(f"{clip}/scene.json"))
 pids = [p["pid"] for p in s["people"]]

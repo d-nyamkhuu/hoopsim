@@ -1,4 +1,4 @@
-"""Contact sheets for hoopsim/logos.py (fictional team logos, wordmarks, sponsor boards, banners, court logos).
+"""Contact sheets for sim2rim/logos.py (fictional team logos, wordmarks, sponsor boards, banners, court logos).
 
     .venv/bin/python tools/asset_sheet_logos.py [--out out/_dev/assets_logos] [--seed 0] [--builtin-font]
 
@@ -14,10 +14,10 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hoopsim.assets import logos as lg                     # noqa: E402
-from hoopsim.assets import textures as tx                  # noqa: E402
-from hoopsim.core.court import get_court                 # noqa: E402
-from hoopsim.pipeline import TEAM_COLORS            # noqa: E402
+from sim2rim.assets import logos as lg                     # noqa: E402
+from sim2rim.assets import textures as tx                  # noqa: E402
+from sim2rim.core.court import get_court                 # noqa: E402
+from sim2rim.pipeline import TEAM_COLORS            # noqa: E402
 
 BGS = [(120, 120, 124), (196, 148, 92), (238, 238, 236), (24, 26, 32)]      # grey, wood, white, dark
 

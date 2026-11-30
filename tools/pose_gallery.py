@@ -20,8 +20,8 @@ argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
 mode = argv[0]
 
 if mode == "prep":
-    from hoopsim.sim.motion import A, ActionState, Animator
-    from hoopsim.core.skeleton import Body
+    from sim2rim.sim.motion import A, ActionState, Animator
+    from sim2rim.core.skeleton import Body
     tpl, out = argv[1], argv[2]
     k = int(argv[3]) if len(argv) > 3 else 0
     cfg = json.load(open(os.path.join(tpl, "scene.json")))
@@ -87,7 +87,7 @@ if mode == "prep":
     json.dump(shots, open(os.path.join(out, "frames.json"), "w"))
     print("frames", T, "shots", len(shots))
     # numeric hand checks
-    from hoopsim.core.skeleton import J
+    from sim2rim.core.skeleton import J
     Bp = np.stack(balls)
     for nm, fr in shots:
         j = Jt[fr - 1, 0]
@@ -107,9 +107,9 @@ elif mode == "render":
     from mathutils import Vector
     out = os.path.abspath(argv[1])
     clip = os.path.join(out, "clip")
-    from hoopsim.core.skeleton import J
-    from hoopsim.render import blender_main as bm
-    from hoopsim.render.context import RenderContext
+    from sim2rim.core.skeleton import J
+    from sim2rim.render import blender_main as bm
+    from sim2rim.render.context import RenderContext
     bpy.ops.wm.read_factory_settings(use_empty=True)
     ctx = RenderContext.from_dir(clip)
     ctx.cuts = []

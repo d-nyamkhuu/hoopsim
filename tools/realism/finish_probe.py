@@ -23,8 +23,8 @@ KINDS = ["layup", "finger_roll", "floater", "dunk", "dunk_onehand", "euro_step",
 
 def one(job):
     kind, seed = job
-    from hoopsim.sim.runner import simulate
-    from hoopsim.core.skeleton import J
+    from sim2rim.sim.runner import simulate
+    from sim2rim.core.skeleton import J
     from metrics import contact_skate
     try:
         oc = {"layup": ["make_layup"], "floater": ["make_floater"], "dunk": ["dunk"]}.get(kind)

@@ -1,16 +1,16 @@
-# All-in-one hoopsim container: headless Blender 5.3 (bundled Python 3.13),
-# ffmpeg, Python dependencies, hoopsim CLI/library, MPFB 2.0.18, and CC0 MakeHuman assets.
+# All-in-one sim2rim container: headless Blender 5.3 (bundled Python 3.13),
+# ffmpeg, Python dependencies, sim2rim CLI/library, MPFB 2.0.18, and CC0 MakeHuman assets.
 #
 # Build from the repository root:
-#   docker build -f docker/Dockerfile -t hoopsim .
+#   docker build -f docker/Dockerfile -t sim2rim .
 #
 # Run (CPU or NVIDIA GPU with --gpus all):
-#   docker run --rm --gpus all -e HOOPSIM_DEVICE=gpu \
+#   docker run --rm --gpus all -e SIM2RIM_DEVICE=gpu \
 #     -v "$PWD/out:/work/out" \
-#     ghcr.io/d-nyamkhuu/hoopsim-blender:5.3.0 \
-#     hoopsim generate --out /work/out/clip1 --seed 1 --duration 8 --quality draft
+#     ghcr.io/d-nyamkhuu/sim2rim-blender:5.3.0 \
+#     sim2rim generate --out /work/out/clip1 --seed 1 --duration 8 --quality draft
 #
-# Licensing note: hoopsim source code is MIT-licensed. This container image also bundles
+# Licensing note: sim2rim source code is MIT-licensed. This container image also bundles
 # Blender 5.3 (GPL-3.0), MPFB 2.0.18 (GPL-3.0 code / CC0 data), MakeHuman CC0 asset packs,
 # Poly Haven CC0 HDRIs, and CMU Graphics Lab mocap curves (see README.md and docs/ASSETS.md).
 FROM ghcr.io/astral-sh/uv:0.11.3 AS uv
@@ -29,8 +29,8 @@ ARG MH_HAIR01_SHA256=49445d69848a313ec41a9970f6a0fe4bcf925c9f1c6ef40a76f119c2e07
 ENV DEBIAN_FRONTEND=noninteractive \
     BLENDER_SERIES=${BLENDER_SERIES} \
     BLENDER_USER_EXTENSIONS=/opt/blender-extensions \
-    HOOPSIM_BLENDER=blender \
-    HOOPSIM_ASSETS_DIR=/opt/hoopsim/assets \
+    SIM2RIM_BLENDER=blender \
+    SIM2RIM_ASSETS_DIR=/opt/sim2rim/assets \
     PYTHONUNBUFFERED=1 \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics,display
 
@@ -53,7 +53,7 @@ RUN curl -fsSL -o /tmp/blender.tar.xz \
 
 COPY --from=uv /uv /uvx /usr/local/bin/
 
-# Install hoopsim runtime + verification libraries into Blender's bundled Python 3.13
+# Install sim2rim runtime + verification libraries into Blender's bundled Python 3.13
 # while pinning Blender's bundled NumPy version so C-extension ABIs remain intact.
 RUN set -eux; \
     BLENDER_PY=$(echo /opt/blender/${BLENDER_SERIES}/python/bin/python3.*); \
@@ -71,13 +71,13 @@ RUN set -eux; \
 # Bake MPFB 2.0.18 (GPL-3.0 code / CC0 base data) and CC0 MakeHuman skin/hair/shoe packs
 RUN set -eux; \
     mkdir -p /opt/blender-extensions \
-             /opt/hoopsim/assets/addons/mpfb_src \
-             /opt/hoopsim/assets/mh_data/data \
-             /opt/hoopsim/assets/humans; \
+             /opt/sim2rim/assets/addons/mpfb_src \
+             /opt/sim2rim/assets/mh_data/data \
+             /opt/sim2rim/assets/humans; \
     curl -fsSL -o /tmp/mpfb.zip \
         "https://extensions.blender.org/download/sha256:${MPFB_SHA256}/add-on-mpfb-v2.0.18.zip"; \
     echo "${MPFB_SHA256}  /tmp/mpfb.zip" | sha256sum -c -; \
-    unzip -qo /tmp/mpfb.zip 'data/*' -d /opt/hoopsim/assets/addons/mpfb_src; \
+    unzip -qo /tmp/mpfb.zip 'data/*' -d /opt/sim2rim/assets/addons/mpfb_src; \
     blender -b --factory-startup -noaudio --command extension install-file -r user_default -e /tmp/mpfb.zip; \
     rm -f /tmp/mpfb.zip; \
     for ps in "makehuman_system_assets:${MH_SYSTEM_SHA256}" "skins01:${MH_SKINS01_SHA256}" \
@@ -86,34 +86,34 @@ RUN set -eux; \
         curl -fsSL -o "/tmp/$f" "https://files.makehumancommunity.org/asset_packs/$p/$f" \
           || curl -fsSL -o "/tmp/$f" "https://files2.makehumancommunity.org/asset_packs/$p/$f"; \
         echo "${sum}  /tmp/$f" | sha256sum -c -; \
-        unzip -qo "/tmp/$f" -d /opt/hoopsim/assets/mh_data/data; \
+        unzip -qo "/tmp/$f" -d /opt/sim2rim/assets/mh_data/data; \
         rm -f "/tmp/$f"; \
     done; \
-    chmod -R a+rX /opt/blender-extensions /opt/hoopsim/assets; \
-    chmod -R a+rwx /opt/hoopsim/assets/humans
+    chmod -R a+rX /opt/blender-extensions /opt/sim2rim/assets; \
+    chmod -R a+rwx /opt/sim2rim/assets/humans
 
-# Copy hoopsim source and committed assets (HDRIs, 3D crowd, CMU mocap)
-WORKDIR /opt/hoopsim
-COPY pyproject.toml LICENSE README.md /opt/hoopsim/
-COPY hoopsim /opt/hoopsim/hoopsim
-COPY assets/hdri /opt/hoopsim/assets/hdri
-COPY assets/crowd /opt/hoopsim/assets/crowd
-COPY assets/mocap /opt/hoopsim/assets/mocap
+# Copy sim2rim source and committed assets (HDRIs, 3D crowd, CMU mocap)
+WORKDIR /opt/sim2rim
+COPY pyproject.toml LICENSE README.md /opt/sim2rim/
+COPY sim2rim /opt/sim2rim/sim2rim
+COPY assets/hdri /opt/sim2rim/assets/hdri
+COPY assets/crowd /opt/sim2rim/assets/crowd
+COPY assets/mocap /opt/sim2rim/assets/mocap
 
 RUN set -eux; \
     BLENDER_PY=$(echo /opt/blender/${BLENDER_SERIES}/python/bin/python3.*); \
-    uv pip install --system --break-system-packages --no-cache --no-deps --python "$BLENDER_PY" -e /opt/hoopsim; \
-    ln -sf /opt/blender/${BLENDER_SERIES}/python/bin/hoopsim /usr/local/bin/hoopsim; \
-    hoopsim list >/dev/null; \
+    uv pip install --system --break-system-packages --no-cache --no-deps --python "$BLENDER_PY" -e /opt/sim2rim; \
+    ln -sf /opt/blender/${BLENDER_SERIES}/python/bin/sim2rim /usr/local/bin/sim2rim; \
+    sim2rim list >/dev/null; \
     blender -b --factory-startup -noaudio --python-exit-code 1 --python-expr \
-        "import addon_utils, hoopsim, numpy, PIL, cv2, scipy, trimesh; \
+        "import addon_utils, sim2rim, numpy, PIL, cv2, scipy, trimesh; \
          mods = [m.__name__ for m in addon_utils.modules()]; \
          assert 'bl_ext.user_default.mpfb' in mods, f'MPFB missing: {mods}'; \
-         print('HOOPSIM_CONTAINER_OK', hoopsim.__version__, numpy.__version__)"
+         print('SIM2RIM_CONTAINER_OK', sim2rim.__version__, numpy.__version__)"
 
-LABEL org.opencontainers.image.source="https://github.com/d-nyamkhuu/hoopsim" \
-      org.opencontainers.image.description="All-in-one hoopsim container: Blender ${BLENDER_VERSION} (GPL-3.0), MPFB 2.0.18 (GPL-3.0/CC0), MakeHuman CC0 assets, and hoopsim (MIT)" \
+LABEL org.opencontainers.image.source="https://github.com/d-nyamkhuu/sim2rim" \
+      org.opencontainers.image.description="All-in-one sim2rim container: Blender ${BLENDER_VERSION} (GPL-3.0), MPFB 2.0.18 (GPL-3.0/CC0), MakeHuman CC0 assets, and sim2rim (MIT)" \
       org.opencontainers.image.licenses="MIT AND GPL-3.0-or-later AND CC0-1.0"
 
 WORKDIR /work
-CMD ["hoopsim", "--help"]
+CMD ["sim2rim", "--help"]

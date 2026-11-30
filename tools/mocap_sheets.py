@@ -11,8 +11,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import hoopsim.sim.motion as MO  # noqa: E402
-from hoopsim.core.skeleton import Body, BONES, J  # noqa: E402
+import sim2rim.sim.motion as MO  # noqa: E402
+from sim2rim.core.skeleton import Body, BONES, J  # noqa: E402
 
 DT = 1 / 30
 

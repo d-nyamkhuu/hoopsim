@@ -12,8 +12,8 @@ import matplotlib.pyplot as plt
 
 repo, mocap_p, tpl_p, pilot, pg, scripted, sg, out = sys.argv[1:9]
 sys.path.insert(0, repo)
-from hoopsim.core.skeleton import BONES, J  # noqa: E402
-from hoopsim.core.court import get_court  # noqa: E402
+from sim2rim.core.skeleton import BONES, J  # noqa: E402
+from sim2rim.core.court import get_court  # noqa: E402
 
 SURF, INK, INK2, MUTED, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#898781", "#e1e0d9"
 COL = {"l": "#2a78d6", "r": "#eb6834"}

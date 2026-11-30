@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fetch the CC0 MakeHuman asset packs hoopsim uses and (unless --data-only) install the MPFB 2.0.18
-# extension into Blender ($HOOPSIM_BLENDER or `blender` on PATH).
+# Fetch the CC0 MakeHuman asset packs sim2rim uses and (unless --data-only) install the MPFB 2.0.18
+# extension into Blender ($SIM2RIM_BLENDER or `blender` on PATH).
 #
 # Usage:
 #   tools/mpfb/setup.sh              # fetch CC0 data + install MPFB extension into Blender
@@ -13,7 +13,7 @@ if [ "${1:-}" = "--data-only" ]; then
   DATA_ONLY=1
 fi
 
-ASSETS="${HOOPSIM_ASSETS_DIR:-$PWD/assets}"
+ASSETS="${SIM2RIM_ASSETS_DIR:-$PWD/assets}"
 MPFB_SHA256="c075b3e9b94b8e5556a5f03f4653602d02ea306de08126e8f55ed6dee28a2dad"
 MPFB_URL="https://extensions.blender.org/download/sha256:${MPFB_SHA256}/add-on-mpfb-v2.0.18.zip"
 ZIP="${ASSETS}/addons/mpfb-2.0.18.zip"
@@ -29,13 +29,13 @@ echo "${MPFB_SHA256}  ${ZIP}" | sha256sum -c -
 unzip -qo "$ZIP" 'data/*' -d "${ASSETS}/addons/mpfb_src"
 
 if [ "$DATA_ONLY" -eq 0 ]; then
-  if [ -n "${HOOPSIM_BLENDER:-}" ]; then
+  if [ -n "${SIM2RIM_BLENDER:-}" ]; then
     # shellcheck disable=SC2206
-    BL=($HOOPSIM_BLENDER)
+    BL=($SIM2RIM_BLENDER)
   elif command -v blender >/dev/null 2>&1; then
     BL=(blender)
   else
-    echo "Blender not found on PATH. Install Blender 5.3, set HOOPSIM_BLENDER, or pass --data-only." >&2
+    echo "Blender not found on PATH. Install Blender 5.3, set SIM2RIM_BLENDER, or pass --data-only." >&2
     exit 1
   fi
   "${BL[@]}" -b --factory-startup -noaudio --command extension install-file -r user_default -e "$ZIP"

@@ -1,4 +1,4 @@
-# hoopsim label reference
+# sim2rim label reference
 
 Every rendered clip directory looks like:
 
@@ -151,7 +151,7 @@ made, missed, block, rebound (offensive/defensive), assist, steal (interception/
 referee_signal, free_throw_setup, free_throw (made flag once the attempt resolves), putback_attempt, rim_hit, backboard_hit,
 floor_bounce (only in clip.json), camera_cut.
 
-Game-phase labels (see `hoopsim/sim/scenarios.py`): warmup, period_start, timeout, timeout_end, break, period_end,
+Game-phase labels (see `sim2rim/sim/scenarios.py`): warmup, period_start, timeout, timeout_end, break, period_end,
 game_end, handshake. While a phase is active every event carries `attributes.phase` (pregame / timeout / break /
 period_end / game_end). Shots, makes and rebounds of the pre-game warm-up are ordinary events with
 `phase: "pregame"`; they also move the score counter, so filter on `phase` for game statistics.
@@ -216,7 +216,7 @@ calibration, master labels and rendered video with paths relative to the clip ro
 on the zero-based frame index and track ID. In each `gt.npz`, `timestamps[T]` uses seconds
 from frame zero and `track_ids[N]` identifies the people along the second axis of `joints`.
 The ball has track ID 100. Each view projects the same simulation joints, including facial
-keypoints. For triangulation, undistort observed pixels with `hoopsim.camera.undistort_pixels`
+keypoints. For triangulation, undistort observed pixels with `sim2rim.camera.undistort_pixels`
 and use the frame’s projection matrix `K @ [R | t]`. World coordinates use metres.
 
 Clock showcases default to an arena with a mounted shot clock and export `buzzer_remaining` in seconds. Zero lights both backboards.

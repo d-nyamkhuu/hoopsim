@@ -1,7 +1,7 @@
 """Per planted run (sim foot_contact flag), drift of toe and heel xy across the run. usage: toe_drift.py npz..."""
 import sys, numpy as np
 sys.path.insert(0, '.')
-from hoopsim.core.skeleton import J
+from sim2rim.core.skeleton import J
 for p in sys.argv[1:]:
     d = np.load(p); jt, fc, f0, toff, h = d["joints"], d["fc"], int(d["f0"]), int(d["toff"]), int(d["h"])
     out = []

@@ -9,29 +9,29 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from hoopsim.sim.action_capture import ALIASES, apply_capture, library, retarget
-from hoopsim.core.ball_surface import panel_height
-from hoopsim.assets.textures import BALL_DESIGNS, ball_texture
-from hoopsim.sim.motion import A, ActionState, Animator
-from hoopsim.broadcast import display_timeline
-from hoopsim.camera import CameraOperator, camera_arrays, project
-from hoopsim.core.court import get_court
-from hoopsim.sim.events import SHOWCASES, EventNotFound, event_selector, matching_event, preferred_start
-from hoopsim.sim.game import DRIBBLE_IMPACT, Ball, Game, PossessionPlan
-from hoopsim.export import ACTION_MAP, _decode_instance, _instance_palette
-from hoopsim.sim.physics import BallPhysics, BallState, plan_shot
-from hoopsim.sim.plays import _strip_direction, assign_marks, dead_ball, finish, free_throws, jump_ball, pick_and_roll, inbound_after_make
-from hoopsim.sim.scenarios import REST, timeout
-from hoopsim.pipeline import ClipConfig, generate_clip, human_variant
-from hoopsim.render.faces import gaze_angles
-from hoopsim.sim.runner import simulate
-from hoopsim.core.skeleton import Body, J, PoseParams, assemble
+from sim2rim.sim.action_capture import ALIASES, apply_capture, library, retarget
+from sim2rim.core.ball_surface import panel_height
+from sim2rim.assets.textures import BALL_DESIGNS, ball_texture
+from sim2rim.sim.motion import A, ActionState, Animator
+from sim2rim.broadcast import display_timeline
+from sim2rim.camera import CameraOperator, camera_arrays, project
+from sim2rim.core.court import get_court
+from sim2rim.sim.events import SHOWCASES, EventNotFound, event_selector, matching_event, preferred_start
+from sim2rim.sim.game import DRIBBLE_IMPACT, Ball, Game, PossessionPlan
+from sim2rim.export import ACTION_MAP, _decode_instance, _instance_palette
+from sim2rim.sim.physics import BallPhysics, BallState, plan_shot
+from sim2rim.sim.plays import _strip_direction, assign_marks, dead_ball, finish, free_throws, jump_ball, pick_and_roll, inbound_after_make
+from sim2rim.sim.scenarios import REST, timeout
+from sim2rim.pipeline import ClipConfig, generate_clip, human_variant
+from sim2rim.render.faces import gaze_angles
+from sim2rim.sim.runner import simulate
+from sim2rim.core.skeleton import Body, J, PoseParams, assemble
 from tests.metrics import contact_skate, continuity, showcase_metrics
 
 
 
 
-from hoopsim.render import garment_geom, rig_pose
+from sim2rim.render import garment_geom, rig_pose
 
 
 class CloseupGeometryTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class CloseupGeometryTests(unittest.TestCase):
         from unittest.mock import MagicMock
         bindings = ("bpy", "bmesh", "mathutils", "mathutils.bvhtree", "mathutils.kdtree")
         with patch.dict(sys.modules, {name: MagicMock() for name in bindings}):
-            from hoopsim.render import arena, garments
+            from sim2rim.render import arena, garments
         cls.arena, cls.garments = arena, garments
         cls.geom, cls.pose = garment_geom, rig_pose
         # Convenience namespace combining pure-NumPy geometry + pose + Blender garment shell helper.
@@ -65,7 +65,7 @@ class CloseupGeometryTests(unittest.TestCase):
                 np.testing.assert_array_equal(person.location, [1., 10., 0.])
 
     def test_square_corners_meet_without_overlapping_faces(self):
-        from hoopsim.render.hoop_mesh import square_bars
+        from sim2rim.render.hoop_mesh import square_bars
         bars = np.array(square_bars())
         lo, hi = bars[:, :2] - bars[:, 2:] / 2, bars[:, :2] + bars[:, 2:] / 2
         for horizontal in (0, 1):
@@ -75,7 +75,7 @@ class CloseupGeometryTests(unittest.TestCase):
 
     def test_net_is_one_closed_manifold_through_the_hem(self):
         from collections import Counter, defaultdict
-        from hoopsim.render.hoop_mesh import net_cords, net_shape_offsets
+        from sim2rim.render.hoop_mesh import net_cords, net_shape_offsets
         rim = np.array([12.8, 0., 3.05])
         verts, faces, rows = net_cords(rim, 0.24, 0.42, 0.003)
         edges, adjacent = Counter(), defaultdict(set)
@@ -617,9 +617,9 @@ class CloseupGeometryTests(unittest.TestCase):
 
     def test_bl_dsl_and_render_context_contracts(self):
         from unittest.mock import MagicMock
-        from hoopsim.render.context import RenderContext
+        from sim2rim.render.context import RenderContext
         with patch.dict(sys.modules, {"bpy": MagicMock()}):
-            from hoopsim.render import bl_dsl
+            from sim2rim.render import bl_dsl
         # keys_with_cuts compresses runs and inserts constant-step jumps at cuts.
         vals = np.array([1.0, 1.0, 1.0, 5.0, 5.0, 5.0])
         frames, values, interp = bl_dsl.keys_with_cuts(vals, cuts=[3])
@@ -642,7 +642,7 @@ class CloseupGeometryTests(unittest.TestCase):
                 self.name = name
         self.assertTrue(bl_dsl.is_occluder_excluded(MeshOb("backboard_L"), {"backboard_L"}))
         self.assertTrue(bl_dsl.is_occluder_excluded(MeshOb("net_R")))
-        self.assertTrue(bl_dsl.is_occluder_excluded(MeshOb("x", hoopsim_decal=True)))
+        self.assertTrue(bl_dsl.is_occluder_excluded(MeshOb("x", sim2rim_decal=True)))
         self.assertFalse(bl_dsl.is_occluder_excluded(MeshOb("p0_body")))
         # RenderContext loads without bpy or sys.argv side effects.
         with tempfile.TemporaryDirectory() as tmp:

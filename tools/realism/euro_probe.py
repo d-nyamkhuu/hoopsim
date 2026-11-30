@@ -9,8 +9,8 @@ import numpy as np
 repo, prefix, seeds = sys.argv[1], sys.argv[2], [int(s) for s in sys.argv[3:]]
 sys.path.insert(0, repo)
 sys.path.insert(0, repo + "/tests")
-from hoopsim.sim.runner import simulate  # noqa: E402
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.sim.runner import simulate  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 from metrics import contact_skate, showcase_metrics  # noqa: E402
 
 for seed in seeds:

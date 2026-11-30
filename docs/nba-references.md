@@ -19,7 +19,7 @@ These were the settings for the first comparison. The native-frame review below 
 | `outlet_break` | 17 | 4.1 s |
 
 ```bash
-python -m hoopsim generate --out out/outlet --start outlet_break --seed 17 --duration 4.1 \
+python -m sim2rim generate --out out/outlet --start outlet_break --seed 17 --duration 4.1 \
   --court nba --defense man --env arena --camera broadcast_main --pace 1 --fps 24 \
   --renderer cycles --quality preview --width 640 --height 360 --samples 3 --motion-blur 0 --video-only
 ```

@@ -10,8 +10,8 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hoopsim.sim.runner import simulate  # noqa: E402
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.sim.runner import simulate  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 
 STARTS = ["halfcourt", "transition", "inbound", "jump_ball"]
 

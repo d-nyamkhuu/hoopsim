@@ -11,7 +11,7 @@ from matplotlib.patches import Polygon
 
 repo, off_dir, on_dir, tpl_path, out = sys.argv[1:6]
 sys.path.insert(0, repo)
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 
 SURF, INK, INK2, MUTED, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#898781", "#e1e0d9"
 COL = {"l": "#2a78d6", "r": "#eb6834"}
@@ -29,7 +29,7 @@ def load(clip):
 
 
 def rim_xy(c):
-    from hoopsim.core.court import get_court
+    from sim2rim.core.court import get_court
     court = get_court(c["s"]["court"])
     rims = [court.rim_center(sd)[:2] for sd in (-1, 1)]
     return min(rims, key=lambda r: np.linalg.norm(r - c["jt"][c["toff"], J["pelvis"], :2]))

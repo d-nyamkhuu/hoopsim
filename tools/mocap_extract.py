@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import numpy as np
-from hoopsim.sim.mocap import CH, FWD_GAITS, LIB_FILE, LIB_VERSION, N_CH, N_PHASE, N_SWING, chest_frame, mirror_curves, shift_phase
+from sim2rim.sim.mocap import CH, FWD_GAITS, LIB_FILE, LIB_VERSION, N_CH, N_PHASE, N_SWING, chest_frame, mirror_curves, shift_phase
 
 # ----------------------------------------------------------------------------- ASF / AMC parsing
 def _euler(rx, ry, rz):

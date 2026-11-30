@@ -1,9 +1,9 @@
-"""Convert Studio33 (3ds Max Biped) FBX clips to hoopsim 29-joint world tracks.
+"""Convert Studio33 (3ds Max Biped) FBX clips to sim2rim 29-joint world tracks.
 
     blender -b --factory-startup -P tools/studio33_to_joints.py -- <fbx_dir> <out_dir>
 
 Writes <out_dir>/<clip>.npz: joints [T,29,3] (metres, z up, Biped scale), fps, height (standing height, m).
-Face points and heels, which Biped lacks, use the same offsets as hoopsim.core.skeleton.assemble().
+Face points and heels, which Biped lacks, use the same offsets as sim2rim.core.skeleton.assemble().
 """
 import bpy, sys, os, json
 import numpy as np
@@ -49,7 +49,7 @@ for fn in sorted(os.listdir(src)):
     bpy.context.view_layer.update()
     top = tail("Head")
     # Biped rest pose is crouched: measure standing height along the chain, matching
-    # hoopsim Body ratios (ankle_h + thigh + shank + pelvis->neck + neck->head_top = 0.995 H).
+    # sim2rim Body ratios (ankle_h + thigh + shank + pelvis->neck + neck->head_top = 0.995 H).
     mid_hip = 0.5 * (head("L Thigh") + head("R Thigh"))
     chain = (head("L Foot")[2] - float(min(tail("L Toe0")[2], tail("R Toe0")[2]))
              + np.linalg.norm(head("L Calf") - head("L Thigh")) + np.linalg.norm(head("L Foot") - head("L Calf"))

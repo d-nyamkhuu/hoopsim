@@ -21,7 +21,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 
 CONTACT_H, CONTACT_V = 0.04, 0.9          # same thresholds as tools/build_move_templates.py
 # move -> clip-name pattern (after the numeric prefix). finger_roll shares the layup run-up.

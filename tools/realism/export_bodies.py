@@ -10,7 +10,7 @@ import bpy
 argv = sys.argv[sys.argv.index("--") + 1:]
 clip, out, frames = argv[0], argv[1], [int(x) for x in argv[2:]]
 sys.path.insert(0, ".")
-from hoopsim.render.blender_main import RenderContext, build_people, setup_render  # noqa: E402
+from sim2rim.render.blender_main import RenderContext, build_people, setup_render  # noqa: E402
 
 ctx = RenderContext.from_argv(["x", "--", clip, "--stage", "rgb"])
 bpy.ops.wm.read_factory_settings(use_empty=True)

@@ -8,7 +8,7 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools", "realism"))
 from scorecard import ARM, frame_metrics  # noqa: E402
-from hoopsim.sim.runner import simulate  # noqa: E402
+from sim2rim.sim.runner import simulate  # noqa: E402
 
 
 class RealismGateTests(unittest.TestCase):

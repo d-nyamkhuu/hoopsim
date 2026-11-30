@@ -13,9 +13,9 @@ ROOT = str(Path(__file__).resolve().parents[1])
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from hoopsim.core.skeleton import J
-from hoopsim.render import blender_main as bm, passes
-from hoopsim.render.context import RenderContext
+from sim2rim.core.skeleton import J
+from sim2rim.render import blender_main as bm, passes
+from sim2rim.render.context import RenderContext
 
 clip = Path(sys.argv[sys.argv.index("--") + 1])
 bpy.ops.wm.open_mainfile(filepath=str(clip / "scene.blend"))

@@ -9,7 +9,7 @@ from scipy.spatial import cKDTree
 
 repo, src, out_path = sys.argv[1:4]
 sys.path.insert(0, repo)
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 
 KEEP = ["pelvis", "neck", "head_top", "l_shoulder", "r_shoulder", "l_elbow", "r_elbow", "l_wrist", "r_wrist",
         "l_knee", "r_knee", "l_ankle", "r_ankle", "l_toe", "r_toe"]

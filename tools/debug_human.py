@@ -6,10 +6,10 @@ from mathutils import Vector
 argv = sys.argv[sys.argv.index("--") + 1:]
 clip, K, F, out = argv[0], int(argv[1]), int(argv[2]), argv[3]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hoopsim.core.skeleton import J
-from hoopsim.render import blender_main as bm
-from hoopsim.render.context import RenderContext
-from hoopsim.render.rig_pose import BONE_MAP, helper_joints
+from sim2rim.core.skeleton import J
+from sim2rim.render import blender_main as bm
+from sim2rim.render.context import RenderContext
+from sim2rim.render.rig_pose import BONE_MAP, helper_joints
 bpy.ops.wm.read_factory_settings(use_empty=True)
 ctx = RenderContext.from_dir(clip)
 ctx.cuts = []

@@ -12,8 +12,8 @@ import matplotlib  # noqa: E402
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from hoopsim.sim.runner import simulate  # noqa: E402
-from hoopsim.core.skeleton import BONES, J  # noqa: E402
+from sim2rim.sim.runner import simulate  # noqa: E402
+from sim2rim.core.skeleton import BONES, J  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--dur", type=float, default=20)

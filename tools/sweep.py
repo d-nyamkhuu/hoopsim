@@ -8,9 +8,9 @@ from multiprocessing import Pool
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hoopsim.sim.game import OUTCOMES  # noqa: E402
-from hoopsim.sim.runner import simulate  # noqa: E402
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.sim.game import OUTCOMES  # noqa: E402
+from sim2rim.sim.runner import simulate  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 
 STARTS = ["halfcourt", "jump_ball", "inbound", "transition", "free_throw"]
 EXPECT = {"block": "block", "steal_pass": "steal", "steal_dribble": "steal", "deflection": "deflection",
@@ -21,7 +21,7 @@ EXPECT = {"block": "block", "steal_pass": "steal", "steal_dribble": "steal", "de
           "miss_floater": "missed", "make_hook": "made"}
 
 
-PACE = float(os.environ.get("HOOPSIM_PACE", "1.0"))
+PACE = float(os.environ.get("SIM2RIM_PACE", "1.0"))
 
 
 def run(args):

@@ -6,13 +6,13 @@ from unittest.mock import patch
 
 import numpy as np
 
-from hoopsim.core.court import COURTS, FT, get_court
-from hoopsim.core.skeleton import J
-from hoopsim.sim.action_capture import _sync_ball_vel, steady_wrists, WRIST_MAX_BEND
-from hoopsim.sim.game import Ball, Director, Game
-from hoopsim.sim.physics import Contact
-from hoopsim.sim.runner import build_script, simulate
-from hoopsim.sim.tactics import step_chance
+from sim2rim.core.court import COURTS, FT, get_court
+from sim2rim.core.skeleton import J
+from sim2rim.sim.action_capture import _sync_ball_vel, steady_wrists, WRIST_MAX_BEND
+from sim2rim.sim.game import Ball, Director, Game
+from sim2rim.sim.physics import Contact
+from sim2rim.sim.runner import build_script, simulate
+from sim2rim.sim.tactics import step_chance
 
 
 def _live_game(court="nba", seed=3, fps=30.0):

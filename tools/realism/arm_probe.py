@@ -8,11 +8,11 @@ import numpy as np
 repo, outp, jobs = sys.argv[1], sys.argv[2], sys.argv[3:]
 sys.path.insert(0, repo)
 import os  # noqa: E402
-import hoopsim.sim.runner as _runner  # noqa: E402
+import sim2rim.sim.runner as _runner  # noqa: E402
 if os.getenv("PROBE_NO_STEADY") == "1":
     _runner.steady_elbows = lambda *a, **k: None
 simulate = _runner.simulate
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 nrm = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 R_BALL = 0.12
 rows = collections.defaultdict(list); arms = collections.defaultdict(list); flips = collections.Counter(); nfr = collections.Counter()

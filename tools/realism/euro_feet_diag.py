@@ -1,6 +1,6 @@
 import sys, numpy as np
 sys.path.insert(0, sys.argv[1])
-from hoopsim.core.skeleton import J
+from sim2rim.core.skeleton import J
 for path in sys.argv[2:]:
     d = np.load(path); jt, f0, toff, h = d['joints'], int(d['f0']), int(d['toff']), int(d['h'])
     fc, vel, air = d['fc'], d['vel'], d['air']

@@ -1,4 +1,4 @@
-"""Replace one player's joints in a copied hoopsim clip with an in-place Studio33 cycle along the sim's own path.
+"""Replace one player's joints in a copied sim2rim clip with an in-place Studio33 cycle along the sim's own path.
 
 usage: python -I inject_clip.py <repo> <src_clip> <dst_clip> <converted.npz> <pid> <f0> <f1> <clip_speed_mps>
 """
@@ -8,8 +8,8 @@ import numpy as np
 
 repo, src, dst, conv, pid, f0, f1, vclip = sys.argv[1:9]
 sys.path.insert(0, repo)
-from hoopsim.core.skeleton import J  # noqa: E402
-from hoopsim.sim.mocap import chest_frame  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
+from sim2rim.sim.mocap import chest_frame  # noqa: E402
 
 pid, f0, f1, vclip = int(pid), int(f0), int(f1), float(vclip)
 src, dst = Path(src), Path(dst)

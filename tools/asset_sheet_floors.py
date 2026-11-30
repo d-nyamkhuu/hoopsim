@@ -18,9 +18,9 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from hoopsim.assets import floors, textures as tx          # noqa: E402
-from hoopsim.core.court import get_court                 # noqa: E402
-from hoopsim.pipeline import TEAM_COLORS            # noqa: E402
+from sim2rim.assets import floors, textures as tx          # noqa: E402
+from sim2rim.core.court import get_court                 # noqa: E402
+from sim2rim.pipeline import TEAM_COLORS            # noqa: E402
 
 OUT = os.path.join(os.path.dirname(__file__), "..", "out", "_dev", "assets_floors")
 
@@ -215,7 +215,7 @@ def determinism():
 
 
 def pipeline_floors():
-    from hoopsim.pipeline import prepare_clip, ClipConfig
+    from sim2rim.pipeline import prepare_clip, ClipConfig
     import json
     tiles = []
     root = os.path.join(OUT, "_clips")

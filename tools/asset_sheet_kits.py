@@ -1,4 +1,4 @@
-"""Contact sheet of the 2D kit decals (hoopsim.kits): several fictional teams x players, on the shirt colour.
+"""Contact sheet of the 2D kit decals (sim2rim.kits): several fictional teams x players, on the shirt colour.
 
 Usage: .venv/bin/python tools/asset_sheet_kits.py [out.jpg] [n_seeds] [--fallback-font]
 Each row is one team: front decals, back decals, shorts mark; the last row shows referee patches.
@@ -10,8 +10,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from hoopsim.assets import kits, textures as tx  # noqa: E402
-from hoopsim.pipeline import TEAM_COLORS  # noqa: E402
+from sim2rim.assets import kits, textures as tx  # noqa: E402
+from sim2rim.pipeline import TEAM_COLORS  # noqa: E402
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 out = args[0] if args else "out/_dev/assets_kits/sheet_decals.jpg"

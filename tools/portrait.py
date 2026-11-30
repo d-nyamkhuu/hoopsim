@@ -20,9 +20,9 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from hoopsim.core.skeleton import J
-from hoopsim.render import blender_main as bm
-from hoopsim.render.context import RenderContext
+from sim2rim.core.skeleton import J
+from sim2rim.render import blender_main as bm
+from sim2rim.render.context import RenderContext
 
 
 def _parse_args():

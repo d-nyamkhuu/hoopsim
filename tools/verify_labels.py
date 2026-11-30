@@ -1,9 +1,9 @@
-"""CLI wrapper around `hoopsim.export.verify.verify_clip` (also available via `hoopsim verify`)."""
+"""CLI wrapper around `sim2rim.export.verify.verify_clip` (also available via `sim2rim verify`)."""
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hoopsim.export.verify import verify_clip
+from sim2rim.export.verify import verify_clip
 
 if __name__ == "__main__":
     clip_dir = sys.argv[1]

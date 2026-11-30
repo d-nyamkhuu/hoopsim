@@ -5,9 +5,9 @@ python tools/motion_metrics.py --showcases 0 2 15
 python tools/motion_metrics.py --tactics 15"""
 import sys
 import numpy as np
-from hoopsim.sim.runner import simulate
-from hoopsim.sim.game import Ball, quat_mul
-from hoopsim.core.skeleton import J, unit
+from sim2rim.sim.runner import simulate
+from sim2rim.sim.game import Ball, quat_mul
+from sim2rim.core.skeleton import J, unit
 
 
 def _local(jt):
@@ -59,7 +59,7 @@ def continuity(frames, players, fps):
 
 def showcase_metrics(result):
     """Measure exported player poses and ball positions, including each impact with a moving handler."""
-    from hoopsim.sim.game import DRIBBLE_IMPACT
+    from sim2rim.sim.game import DRIBBLE_IMPACT
     frames, fps = result["frames"], result["fps"]
     players = [p.pid for p in result["game"].players]
     metrics = continuity(frames, players, fps)
@@ -199,8 +199,8 @@ def metrics(n=6, pace=1.5, dur=10.0):
 
 def showcase_sweep(seeds):
     """Reproduce the seven-second, full-team sweep without rendering or candidate retries."""
-    from hoopsim.sim.events import SHOWCASES
-    from hoopsim.sim.game import Game
+    from sim2rim.sim.events import SHOWCASES
+    from sim2rim.sim.game import Game
     rows = []
     for seed in seeds:
         for start in SHOWCASES:
@@ -267,7 +267,7 @@ def tactical_sweep(seeds):
 
 
 def officiating_sweep(seeds):
-    from hoopsim.sim.events import OFFICIATING_STARTS, event_selector, matching_event
+    from sim2rim.sim.events import OFFICIATING_STARTS, event_selector, matching_event
     rows = []
     for seed in seeds:
         for start in OFFICIATING_STARTS:

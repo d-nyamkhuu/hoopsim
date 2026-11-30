@@ -4,7 +4,7 @@
 
 Input: <raw_dir>/<subject>.asf and <raw_dir>/<subject>_<trial>.amc from http://mocap.cs.cmu.edu
 (CMU Graphics Lab Motion Capture Database; created with funding from NSF EIA-0196217).
-Output: <out_dir>/locomotion.npz (see hoopsim.sim.mocap.Library) and a text report on stdout.
+Output: <out_dir>/locomotion.npz (see sim2rim.sim.mocap.Library) and a text report on stdout.
 """
 import os
 import sys

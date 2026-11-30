@@ -9,23 +9,23 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from hoopsim.sim.action_capture import _KEYED_ELBOW, ALIASES, apply_capture, library, retarget
-from hoopsim.core.ball_surface import panel_height
-from hoopsim.assets.textures import BALL_DESIGNS, ball_texture
-from hoopsim.sim.motion import A, ActionState, Animator
-from hoopsim.broadcast import display_timeline
-from hoopsim.camera import CameraOperator, camera_arrays, project
-from hoopsim.core.court import get_court
-from hoopsim.sim.events import SHOWCASES, EventNotFound, event_selector, matching_event, preferred_start
-from hoopsim.sim.game import DRIBBLE_IMPACT, Ball, Game, PossessionPlan
-from hoopsim.export import ACTION_MAP, _decode_instance, _instance_palette
-from hoopsim.sim.physics import BallPhysics, BallState, plan_shot
-from hoopsim.sim.plays import _strip_direction, assign_marks, dead_ball, finish, free_throws, jump_ball, pick_and_roll, inbound_after_make
-from hoopsim.sim.scenarios import REST, timeout
-from hoopsim.pipeline import ClipConfig, generate_clip, human_variant
-from hoopsim.render.faces import gaze_angles
-from hoopsim.sim.runner import simulate
-from hoopsim.core.skeleton import Body, J, PoseParams, assemble
+from sim2rim.sim.action_capture import _KEYED_ELBOW, ALIASES, apply_capture, library, retarget
+from sim2rim.core.ball_surface import panel_height
+from sim2rim.assets.textures import BALL_DESIGNS, ball_texture
+from sim2rim.sim.motion import A, ActionState, Animator
+from sim2rim.broadcast import display_timeline
+from sim2rim.camera import CameraOperator, camera_arrays, project
+from sim2rim.core.court import get_court
+from sim2rim.sim.events import SHOWCASES, EventNotFound, event_selector, matching_event, preferred_start
+from sim2rim.sim.game import DRIBBLE_IMPACT, Ball, Game, PossessionPlan
+from sim2rim.export import ACTION_MAP, _decode_instance, _instance_palette
+from sim2rim.sim.physics import BallPhysics, BallState, plan_shot
+from sim2rim.sim.plays import _strip_direction, assign_marks, dead_ball, finish, free_throws, jump_ball, pick_and_roll, inbound_after_make
+from sim2rim.sim.scenarios import REST, timeout
+from sim2rim.pipeline import ClipConfig, generate_clip, human_variant
+from sim2rim.render.faces import gaze_angles
+from sim2rim.sim.runner import simulate
+from sim2rim.core.skeleton import Body, J, PoseParams, assemble
 from tests.metrics import contact_skate, continuity, showcase_metrics
 
 
@@ -184,7 +184,7 @@ class RealismTests(unittest.TestCase):
     def test_running_wrists_move_continuously_with_and_without_capture(self):
         body = Body(1.96)
         for capture in (True, False):
-            with self.subTest(capture=capture), patch("hoopsim.sim.motion.USE_MOCAP", capture):
+            with self.subTest(capture=capture), patch("sim2rim.sim.motion.USE_MOCAP", capture):
                 anim = Animator(body, np.random.default_rng(35))
                 pos, hands, splits = np.zeros(2), [], []
                 for i in range(240):
@@ -213,8 +213,8 @@ class RealismTests(unittest.TestCase):
 
     def test_athletic_variants_and_partial_mpfb_cache(self):
         rng = np.random.default_rng(4)
-        with tempfile.TemporaryDirectory() as folder, patch("hoopsim.assets.humans.LIB_DIR", folder), \
-                patch("hoopsim.assets.humans.make_variant") as bake:
+        with tempfile.TemporaryDirectory() as folder, patch("sim2rim.assets.humans.LIB_DIR", folder), \
+                patch("sim2rim.assets.humans.make_variant") as bake:
             for kind, roles, weights in (("player", ("PG", "SG", "SF"), {0.4, 0.5}),
                                          ("player", ("PF", "C"), {0.45, 0.5}), ("referee", ("REF",), {0.5, 0.55})):
                 for role in roles:
@@ -234,7 +234,7 @@ class RealismTests(unittest.TestCase):
             bake.assert_not_called()
 
     def test_transition_sideline_referee_lane(self):
-        from hoopsim.sim.plays import game_script
+        from sim2rim.sim.plays import game_script
         g = Game(get_court("nba"), np.random.default_rng(4), start="transition", environment="gym")
         g.script = game_script(g)
         g.step()
@@ -249,7 +249,7 @@ class RealismTests(unittest.TestCase):
                 self.assertLessEqual(abs(ref.pos[1]), g.c.half_width + 0.90)
 
     def test_period_end_gym_wall_recovery(self):
-        from hoopsim.sim.scenarios import period_end
+        from sim2rim.sim.scenarios import period_end
         g = Game(get_court("nba"), np.random.default_rng(2), start="period_end", environment="gym")
         g.scenario_t = 0.1
         g.script = period_end(g)
@@ -421,7 +421,7 @@ class RealismTests(unittest.TestCase):
             yield from game.wait(1.5)
             yield from game.wait_until(lambda: abs(game.ball.dribble_phase - DRIBBLE_IMPACT) < 0.012)
 
-        with patch("hoopsim.sim.scenarios._live_then", live_until_bounce):
+        with patch("sim2rim.sim.scenarios._live_then", live_until_bounce):
             result = simulate(seed=3, start="timeout", duration=2.6, pace=1.5)
         timeout = next(e for e in result["events"] if e["type"] == "timeout")
         gather = next(e for e in result["events"] if e["type"] == "dribble_end" and e["t"] > timeout["t"])
@@ -1198,7 +1198,7 @@ class RealismTests(unittest.TestCase):
             anim.update(0, 1 / 60, pos, np.zeros(2), 0, act)
             anim.phase = 0.68  # left would normally still be planted
             anim.feet[0]["pos"][0] = -0.69 * body.leg_len
-            with patch("hoopsim.sim.motion.FOOT_DRAG_LIMIT", 0.48):
+            with patch("sim2rim.sim.motion.FOOT_DRAG_LIMIT", 0.48):
                 pos += vel / 60
                 anim.update(1 / 60, 1 / 60, pos, vel, 0, act)
                 foot = anim.feet[0]
@@ -1335,7 +1335,7 @@ class RealismTests(unittest.TestCase):
         rim = phys.c.rim_center(1)
         release = rim + [-4.0, 0., -0.6]
         kwargs = dict(shot_kind="jumper", miss_type="in_and_out")
-        with patch("hoopsim.sim.physics.launch_velocity", return_value=np.array([0., 0., 1.])):
+        with patch("sim2rim.sim.physics.launch_velocity", return_value=np.array([0., 0., 1.])):
             fallback = plan_shot(phys, release, 1, False, np.random.default_rng(1), max_tries=1, **kwargs)
             self.assertFalse(fallback["made"])
             self.assertFalse(any(c.kind == "rim" for c in fallback["contacts"]))
@@ -1370,8 +1370,8 @@ class RealismTests(unittest.TestCase):
             mirror = 20 <= i < 40
             frames.append(dict(t=i / 30, action=["dribble"], cut=False, joints=[None],
                                _capture=[(0.5, 0., mirror, "l" if mirror else "r")]))
-        with patch("hoopsim.sim.action_capture.library", return_value={"dribble": True}), \
-                patch("hoopsim.sim.action_capture.retarget", side_effect=lambda *args: args[-1]):
+        with patch("sim2rim.sim.action_capture.library", return_value={"dribble": True}), \
+                patch("sim2rim.sim.action_capture.retarget", side_effect=lambda *args: args[-1]):
             apply_capture(frames, [person], 30)
         weights = np.array([f["joints"][0] for f in frames])
         for switch in (20, 40):
@@ -1470,7 +1470,7 @@ class RealismTests(unittest.TestCase):
         def candidate(duration, fps, seed, *args):
             events = [] if seed == 23 else [dict(type="rebound", frame=3, attrs={})]
             return dict(events=events, frames=[], game=SimpleNamespace(people=[]), t0=0)
-        with patch("hoopsim.sim.runner._simulate_once", side_effect=candidate) as run:
+        with patch("sim2rim.sim.runner._simulate_once", side_effect=candidate) as run:
             first = simulate(seed=23, required_event="rebound")["selection"]
             second = simulate(seed=23, required_event="rebound")["selection"]
             self.assertEqual(run.call_count, 4)
@@ -1479,8 +1479,8 @@ class RealismTests(unittest.TestCase):
         self.assertNotEqual(first["simulation_seed"], 23)
 
     def test_exhaustion_precedes_scene_and_render(self):
-        with tempfile.TemporaryDirectory() as tmp, patch("hoopsim.pipeline.run_blender") as render, \
-                patch("hoopsim.pipeline.randomize_scene") as build:
+        with tempfile.TemporaryDirectory() as tmp, patch("sim2rim.pipeline.run_blender") as render, \
+                patch("sim2rim.pipeline.randomize_scene") as build:
             output = Path(tmp) / "clip"
             cfg = ClipConfig(duration=0.1, start="timeout", required_event="make_three", max_event_attempts=2)
             with self.assertRaisesRegex(EventNotFound, "2 simulation attempt"):

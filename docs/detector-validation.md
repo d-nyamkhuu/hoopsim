@@ -2,7 +2,7 @@
 
 Evaluation date: 2026-11-29. Hardware: Google Colab NVIDIA L4 (23 GB VRAM).
 
-This report documents an end-to-end check of whether off-the-shelf pretrained basketball computer-vision models work on `hoopsim` renders across environments (`arena`, `gym`, `outdoor`), cameras, render engines (`cycles`, `eevee`), and resolutions (`540p`, `720p`, `1080p`), compared against three real NBA broadcast clips (`doncic`, `james`, `jokic`), followed by controlled root-cause ablations and simulator improvements.
+This report documents an end-to-end check of whether off-the-shelf pretrained basketball computer-vision models work on `sim2rim` renders across environments (`arena`, `gym`, `outdoor`), cameras, render engines (`cycles`, `eevee`), and resolutions (`540p`, `720p`, `1080p`), compared against three real NBA broadcast clips (`doncic`, `james`, `jokic`), followed by controlled root-cause ablations and simulator improvements.
 
 ---
 
@@ -56,7 +56,7 @@ Key baseline pose patterns:
 
 ### 2.2 Court Keypoints (`AnzeZ@640` & `PitchCalib@640`)
 
-Evaluated on 20 evenly spaced frames per clip (360 simulator frames) against exact projected `court.roboflow33()` landmarks. Note that Roboflow's `y=0` is the far sideline while `hoopsim`'s `y=-W` is the near sideline (`near ↔ far` index flip verified mathematically: `64.5 px` vs `237.7 px`).
+Evaluated on 20 evenly spaced frames per clip (360 simulator frames) against exact projected `court.roboflow33()` landmarks. Note that Roboflow's `y=0` is the far sideline while `sim2rim`'s `y=-W` is the near sideline (`near ↔ far` index flip verified mathematically: `64.5 px` vs `237.7 px`).
 
 | Clip | Env | Res | `paint` | `AnzeZ` Det | `AnzeZ` kps≥0.5 | `AnzeZ` Err@720 | Homog (m) | `PitchCalib` Det | `PitchCalib` kps≥0.5 | `PitchCalib` Err@720 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -113,12 +113,12 @@ Before modifying simulator code, controlled single-frame ablations isolated each
 
 | File | Changes |
 | --- | --- |
-| `hoopsim/export/post.py` | Replaced blurry `BILINEAR→BICUBIC` softness with band-limited `LANCZOS→LANCZOS` resampling and seed-randomized `softness` continuously across `[0.88, 1.0]` for broadcast (40% sharp `1.0`) and `[0.80, 1.0]` for handheld/non-broadcast (20% sharp `1.0`), matching real NBA stream Laplacian variance (`455–1285`) while eliminating destructive `0.55–0.70` blur; moderated `bloom` (`0.05–0.18` @ `0.84–0.94`), `halation` (`0.03–0.10`), `contrast` (`0.03–0.14`), `sharpen` (`0.15–0.48`), `noise`, and `ca`. |
-| `hoopsim/render/blender_main.py` | Crisp Cycles pixel filter (`filter_width = 0.85`), `ACCURATE` OIDN prefilter on `default`/`high`, tighter adaptive sampling (`0.025`/`0.04`, `min_samples = 8`), sports shutter default (`0.10`), broadcast-equivalent deep DoF (`f/8–f/16`) on elevated/wide cameras (preserving `f/2.8–f/8` for close-ups), lifted arena `house_light` (`0.08`), and angled directional `SUN` key (`25°–48°`) paired with outdoor HDRIs. |
-| `hoopsim/pipeline.py` | Realistic sports shutter (`0.06–0.14`), bounded `exposure` (`clip(N(0, 0.12), ±0.25)`), balanced AgX looks (dropped `AgX - Punchy`), higher JPEG quality (`88–95`), lifted arena `fill` (`1200–3500`) / `world_color` / `wall_color` floors, and higher indoor arena key paint (`95%`) & apron (`80%`) probabilities. |
-| `hoopsim/render/passes.py` | Balanced `auto_exposure` targets (`arena: 0.43`, `gym/practice: 0.41`, `outdoor: 0.43`) to prevent dark-arena shadow crushing and gym white-jersey clipping. |
-| `hoopsim/camera.py` | Tightened `broadcast_main` elevation (`6.0–10.5 m`), `zoom_pad` (`1.10–1.32`), and added a soft broadcast focal-length floor (`~24 m` horizontal span) so players remain at TV broadcast scale (`bh_med ≈ 150–200 px` at 720p); updated `tripod_static` half-court share (`75%` half / `25%` full, seed-randomized) and distance. |
-| `hoopsim/assets/textures.py` | Rebalanced `BALL_DESIGNS` weights so standard orange/leather basketballs (`classic`, `deep_orange`, `tan_leather`, `worn`, `two_tone`) dominate indoors and outdoors while preserving all design keys. |
+| `sim2rim/export/post.py` | Replaced blurry `BILINEAR→BICUBIC` softness with band-limited `LANCZOS→LANCZOS` resampling and seed-randomized `softness` continuously across `[0.88, 1.0]` for broadcast (40% sharp `1.0`) and `[0.80, 1.0]` for handheld/non-broadcast (20% sharp `1.0`), matching real NBA stream Laplacian variance (`455–1285`) while eliminating destructive `0.55–0.70` blur; moderated `bloom` (`0.05–0.18` @ `0.84–0.94`), `halation` (`0.03–0.10`), `contrast` (`0.03–0.14`), `sharpen` (`0.15–0.48`), `noise`, and `ca`. |
+| `sim2rim/render/blender_main.py` | Crisp Cycles pixel filter (`filter_width = 0.85`), `ACCURATE` OIDN prefilter on `default`/`high`, tighter adaptive sampling (`0.025`/`0.04`, `min_samples = 8`), sports shutter default (`0.10`), broadcast-equivalent deep DoF (`f/8–f/16`) on elevated/wide cameras (preserving `f/2.8–f/8` for close-ups), lifted arena `house_light` (`0.08`), and angled directional `SUN` key (`25°–48°`) paired with outdoor HDRIs. |
+| `sim2rim/pipeline.py` | Realistic sports shutter (`0.06–0.14`), bounded `exposure` (`clip(N(0, 0.12), ±0.25)`), balanced AgX looks (dropped `AgX - Punchy`), higher JPEG quality (`88–95`), lifted arena `fill` (`1200–3500`) / `world_color` / `wall_color` floors, and higher indoor arena key paint (`95%`) & apron (`80%`) probabilities. |
+| `sim2rim/render/passes.py` | Balanced `auto_exposure` targets (`arena: 0.43`, `gym/practice: 0.41`, `outdoor: 0.43`) to prevent dark-arena shadow crushing and gym white-jersey clipping. |
+| `sim2rim/camera.py` | Tightened `broadcast_main` elevation (`6.0–10.5 m`), `zoom_pad` (`1.10–1.32`), and added a soft broadcast focal-length floor (`~24 m` horizontal span) so players remain at TV broadcast scale (`bh_med ≈ 150–200 px` at 720p); updated `tripod_static` half-court share (`75%` half / `25%` full, seed-randomized) and distance. |
+| `sim2rim/assets/textures.py` | Rebalanced `BALL_DESIGNS` weights so standard orange/leather basketballs (`classic`, `deep_orange`, `tan_leather`, `worn`, `two_tone`) dominate indoors and outdoors while preserving all design keys. |
 
 ---
 

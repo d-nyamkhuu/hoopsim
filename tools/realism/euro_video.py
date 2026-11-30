@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, os.getcwd())
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 FEET = [J[n] for n in ("l_ankle", "r_ankle", "l_toe", "r_toe", "l_heel", "r_heel")]
 
 off_dir, on_dir, out_dir = sys.argv[1:4]
@@ -24,7 +24,7 @@ f_title, f_txt, f_big = ImageFont.truetype(FONTB, 26), ImageFont.truetype(FONT, 
 
 
 UPPER = os.getenv("CROP") == "upper"
-from hoopsim.core.skeleton import J as _J  # noqa: E402
+from sim2rim.core.skeleton import J as _J  # noqa: E402
 UPPER_J = [_J[n] for n in ("l_shoulder", "r_shoulder", "l_elbow", "r_elbow", "l_wrist", "r_wrist", "neck", "head_top")]
 
 

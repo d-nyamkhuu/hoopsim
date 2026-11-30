@@ -14,7 +14,7 @@ Studio33 `.unitypackage` outside git (`out/` and `*.unitypackage` are gitignored
    joint pops, bone stretch, knee hyperextension, palm on ball (grip-aware), palm gap, and collisions (>2 cm overlap):
    arm in its own trunk, ball in a player's trunk / legs, upper arm / forearm / wrist in the ball, arm or leg in
    another player's trunk / head. Body shapes are fitted to the rendered (MPFB) meshes with `export_bodies.py`:
-   `TORSO_PROFILE`, `THIGH_PROFILE`, `CALF_PROFILE`, `HEAD_R` in `hoopsim/sim/action_capture.py`. The passes that fix
+   `TORSO_PROFILE`, `THIGH_PROFILE`, `CALF_PROFILE`, `HEAD_R` in `sim2rim/sim/action_capture.py`. The passes that fix
    them run in `runner.simulate` after the elbow pass: `steer_dribble` (dribbled ball around the dribbler's legs,
    horizontal offset linear between the bounce tops and floor bounces so flights stay ballistic), `clear_torso` (held
    ball, hands, elbow turn, whole-arm swing out of the own trunk), `clear_contacts` (hands / arms out of other
@@ -26,7 +26,7 @@ Studio33 `.unitypackage` outside git (`out/` and `*.unitypackage` are gitignored
 3. **Finish kinematics probe**: `finish_probe.py [--kinds ...] [--gate baseline.json]` measures gather/takeoff/release
    distances, makes, planted-foot skate, both-feet-high frames, and flight tilt across all finishing moves.
 4. **Look at it**: `qa_prepare.py` (QA_START, QA_NOPASS, QA_DUR), then `euro_camera.py` (matched camera), then
-   `qa_render.sh` (staggered Blender renders using `$HOOPSIM_BLENDER` or `blender`), then `euro_video.py` (side by side, `CROP=upper` for arms).
+   `qa_render.sh` (staggered Blender renders using `$SIM2RIM_BLENDER` or `blender`), then `euro_video.py` (side by side, `CROP=upper` for arms).
    Player looks have their own random stream, so before/after clips of the same seed match.
 
 ## 2D comparison figures (any move)

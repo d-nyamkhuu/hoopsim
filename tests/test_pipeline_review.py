@@ -12,15 +12,15 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-from hoopsim.core.court import get_court
-from hoopsim.export.dataset import generate_dataset, merge_clips
-from hoopsim.sim.game import Game
-from hoopsim.export import export_all
-from hoopsim.clip import staged_clip
-from hoopsim.pipeline import ClipConfig, generate_clip
-from hoopsim.sim.plays import alley_oop, assign_marks, strip
-from hoopsim.export import post
-from hoopsim.sim.runner import simulate
+from sim2rim.core.court import get_court
+from sim2rim.export.dataset import generate_dataset, merge_clips
+from sim2rim.sim.game import Game
+from sim2rim.export import export_all
+from sim2rim.clip import staged_clip
+from sim2rim.pipeline import ClipConfig, generate_clip
+from sim2rim.sim.plays import alley_oop, assign_marks, strip
+from sim2rim.export import post
+from sim2rim.sim.runner import simulate
 
 
 def live_game(seed):
@@ -210,7 +210,7 @@ class OutputRegressionTests(unittest.TestCase):
 
             cfg = ClipConfig(seed=2, start="inbound", fps=30, duration=2/30, render=False,
                              environment="outdoor", formats=["coco", "mot", "events"])
-            with patch("hoopsim.pipeline.randomize_scene", side_effect=scene):
+            with patch("sim2rim.pipeline.randomize_scene", side_effect=scene):
                 generate_clip(cfg, out, progress=lambda _: None)
             self.assertEqual((out / "notes.txt").read_text(), "keep")
             for name in ("video.mp4", "frames", "frames_id", "labels/crops", "labels/masks/inst_0001.png"):
@@ -242,9 +242,9 @@ class OutputRegressionTests(unittest.TestCase):
                 (Path(work) / "video.mp4").write_bytes(b"incomplete")
                 raise RuntimeError("render interrupted")
 
-            # other tests (local GPU backend) leave HOOPSIM_DEVICE=gpu behind, which takes the split-render path
-            with patch.dict(os.environ, {"HOOPSIM_DEVICE": "cpu"}), patch("hoopsim.pipeline.prepare_clip"), \
-                    patch("hoopsim.pipeline.run_blender", side_effect=fail):
+            # other tests (local GPU backend) leave SIM2RIM_DEVICE=gpu behind, which takes the split-render path
+            with patch.dict(os.environ, {"SIM2RIM_DEVICE": "cpu"}), patch("sim2rim.pipeline.prepare_clip"), \
+                    patch("sim2rim.pipeline.run_blender", side_effect=fail):
                 with self.assertRaisesRegex(RuntimeError, "interrupted"):
                     generate_clip(ClipConfig(), out)
             self.assertEqual((out / "video.mp4").read_bytes(), b"original")
@@ -294,7 +294,7 @@ class OutputRegressionTests(unittest.TestCase):
     def test_dataset_jobs_share_seeds_and_preserve_configuration(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = ClipConfig(seed=99, duration=0.5, required_event="pass")
-            with patch("hoopsim.pipeline.generate_clip") as run:
+            with patch("sim2rim.pipeline.generate_clip") as run:
                 paths = generate_dataset(tmp, 3, seed0=4, base=base, merge=False)
             self.assertEqual([c.args[0].seed for c in run.call_args_list], [4, 5, 6])
             self.assertEqual([c.args[1] for c in run.call_args_list], paths)
@@ -303,7 +303,7 @@ class OutputRegressionTests(unittest.TestCase):
 
     def test_mpfb_bake_cleans_scratch_on_failure(self):
         from types import SimpleNamespace
-        from hoopsim.assets import humans
+        from sim2rim.assets import humans
 
         with tempfile.TemporaryDirectory() as tmp:
             bake_dir = Path(tmp) / "_bake"
@@ -314,8 +314,8 @@ class OutputRegressionTests(unittest.TestCase):
             self.assertEqual(list(bake_dir.iterdir()), [])
 
     def test_core_and_clip_api_contracts(self):
-        import hoopsim as hs
-        from hoopsim.core import SeedStreams, orthonormal_frame, resolve_path, rot_to_quat, to_portable_path
+        import sim2rim as hs
+        from sim2rim.core import SeedStreams, orthonormal_frame, resolve_path, rot_to_quat, to_portable_path
 
         # SeedStreams determinism & independence
         s1, s2 = SeedStreams(42), SeedStreams(42)

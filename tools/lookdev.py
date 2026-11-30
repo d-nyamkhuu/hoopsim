@@ -9,9 +9,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PIL import Image, ImageDraw  # noqa: E402
-from hoopsim.backends.local import LocalBackend, parse_gpus  # noqa: E402
-from hoopsim.export.post import postprocess_frames  # noqa: E402
-from hoopsim.pipeline import ClipConfig, prepare_clip, run_blender  # noqa: E402
+from sim2rim.backends.local import LocalBackend, parse_gpus  # noqa: E402
+from sim2rim.export.post import postprocess_frames  # noqa: E402
+from sim2rim.pipeline import ClipConfig, prepare_clip, run_blender  # noqa: E402
 
 SETS = {
     **{f"rand{b}": [(f"seed{s}", dict(seed=s)) for s in range(101 + 4 * b, 105 + 4 * b)] for b in range(3)},
@@ -68,11 +68,11 @@ if __name__ == "__main__":
 
         def _render_still(idx: int, cfg: ClipConfig, od: str) -> str:
             prepare_clip(cfg, od)
-            env = {"HOOPSIM_FRAMES": frames_csv}
+            env = {"SIM2RIM_FRAMES": frames_csv}
             if gpu_ids:
                 gpu_id = gpu_ids[idx % len(gpu_ids)]
                 env.update(CUDA_VISIBLE_DEVICES=gpu_id, EGL_VISIBLE_DEVICES=gpu_id,
-                           HIP_VISIBLE_DEVICES=gpu_id, HOOPSIM_DEVICE="gpu")
+                           HIP_VISIBLE_DEVICES=gpu_id, SIM2RIM_DEVICE="gpu")
             run_blender(cfg, od, stage="rgb", env=env)
             postprocess_frames(od)
             return od

@@ -1,13 +1,13 @@
 <div align="center">
 
-# hoopsim
+# Sim2Rim
 
 **Synthetic Basketball Video Simulator, Procedural 3D Renderer & Multi-Task Ground-Truth Generator**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![Blender 5.3](https://img.shields.io/badge/Blender-5.3%20Cycles%20%7C%20EEVEE-EA7600?logo=blender&logoColor=white)](docker/Dockerfile)
-[![Engine](https://img.shields.io/badge/engine-pure%20NumPy-013243?logo=numpy&logoColor=white)](hoopsim/sim/game.py)
+[![Engine](https://img.shields.io/badge/engine-pure%20NumPy-013243?logo=numpy&logoColor=white)](sim2rim/sim/game.py)
 [![Formats](https://img.shields.io/badge/exports-COCO%20%7C%20YOLO%20%7C%20MOT%20%7C%20TrackNet%20%7C%20AVA%20%7C%20SoccerNet-6366F1)](docs/LABELS.md)
 
 [Video Showcase](#video-showcase) · [Key Features](#overview--key-capabilities) · [Architecture](#system-architecture) · [Annotations & Formats](#ground-truth-annotations--export-formats) · [Domain Randomization](#domain-randomization--procedural-worlds) · [Installation](#installation--setup) · [How-To Guide](#how-to-use-cli--python-api) · [Scenarios & Plays](#scenarios-plays--outcomes) · [Performance & Benchmarks](#rendering-performance--benchmarks) · [Testing & Docs](#testing-tools--documentation)
@@ -16,9 +16,9 @@
 
 ---
 
-![hoopsim showcase across Arena, Outdoor, Gymnasium, and Multi-Task Ground Truth](docs/media/hero_banner.jpg)
+![sim2rim showcase across Arena, Outdoor, Gymnasium, and Multi-Task Ground Truth](docs/media/hero_banner.jpg)
 
-`hoopsim` is an end-to-end synthetic data pipeline for **basketball computer vision and sports video analytics**. A deterministic, pure-NumPy basketball engine simulates full 5-on-5 possessions, game phases, ball physics, officiating, and 29-joint human biomechanics in seconds; headless **Blender 5.3** renders photorealistic footage using **Cycles** or **EEVEE** across procedurally generated arenas, gyms, and outdoor courts; and a canonical exporter produces pixel-accurate labels for **detection, multi-object tracking, 2D/3D pose estimation, instance & court-line segmentation, camera calibration, jersey OCR / Re-ID, ball tracking, event spotting, and spatio-temporal action recognition**.
+`sim2rim` is an end-to-end synthetic data pipeline for **basketball computer vision and sports video analytics**. A deterministic, pure-NumPy basketball engine simulates full 5-on-5 possessions, game phases, ball physics, officiating, and 29-joint human biomechanics in seconds; headless **Blender 5.3** renders photorealistic footage using **Cycles** or **EEVEE** across procedurally generated arenas, gyms, and outdoor courts; and a canonical exporter produces pixel-accurate labels for **detection, multi-object tracking, 2D/3D pose estimation, instance & court-line segmentation, camera calibration, jersey OCR / Re-ID, ball tracking, event spotting, and spatio-temporal action recognition**.
 
 > [!NOTE]
 > **Project Background:** This repository is part of a hobby project testing the 3D modeling and simulation capabilities of frontier AI models (**GPT-6.2 Astra**, **Claude Opus 5.5**, and **Gemini 4 Neon**). In general, these models are surprisingly strong at building static scenes and recreating objects, but struggle significantly with motion dynamics—especially animating natural human basketball movements, collision physics, and judging what looks natural versus awkward. To push realism further, real game footage was used as an offline reference for the models to study and recreate movements, though spatio-temporal understanding remains a major challenge. Suggestions and improvements are very welcome—feel free to open an issue or PR!
@@ -51,29 +51,29 @@ Click any preview below to open the corresponding **`1280×720` @ `24 fps` H.264
 * **Dual Render Engines (`Cycles` & `EEVEE`)**: Render physically path-traced **Cycles** footage (with OptiX GPU OpenImageDenoise) or high-throughput **EEVEE** footage (with custom blended tempered-glass backboards and Vulkan GPU acceleration at up to **6.8–8.3 fps**).
 * **Synchronized Multi-Camera Capture**: Render the exact same simulation simultaneously from multiple calibrated rigs (`--cameras broadcast_main,tactical_wide,baseline_low`) with shared 3D world coordinates and track IDs.
 * **100% Procedural, Copyright-Clean Assets**: Fictional team names, 11 vector logo families, home/away jersey kits, sponsor LED boards, scorebugs, hardwood/parquet/synthetic/asphalt courts, CC0 MakeHuman skinned bodies, and CC0 Poly Haven HDRIs.
-* **Local Multi-GPU & Bulk Dataset Scaling**: Built-in multi-GPU worker scheduling (`--gpus auto --workers N`) and stratified bulk generation (`hoopsim bulk`) with automatic resume, intermediate pruning, and sharded COCO / YOLO / MOT / WebDataset `.tar` exports.
+* **Local Multi-GPU & Bulk Dataset Scaling**: Built-in multi-GPU worker scheduling (`--gpus auto --workers N`) and stratified bulk generation (`sim2rim bulk`) with automatic resume, intermediate pruning, and sharded COCO / YOLO / MOT / WebDataset `.tar` exports.
 
 ---
 
 ## System Architecture
 
-`hoopsim` is strictly decoupled into four stages so simulation, look-development, rendering, and label export can run independently or scale across heterogeneous CPU/GPU workers:
+`sim2rim` is strictly decoupled into four stages so simulation, look-development, rendering, and label export can run independently or scale across heterogeneous CPU/GPU workers:
 
-![hoopsim system architecture](docs/media/architecture.svg)
+![sim2rim system architecture](docs/media/architecture.svg)
 
 ### Codebase & Module Map
 
 | Path | Responsibility |
 | :--- | :--- |
-| [`hoopsim/__init__.py`](hoopsim/__init__.py), [`cli.py`](hoopsim/cli.py), [`clip.py`](hoopsim/clip.py) | Lazy public Python API (`Clip`, `ClipConfig`, `BulkSpec`, `simulate`, `generate_clip`, `generate_dataset`, `plan_bulk`, `run_bulk`, `export_shards`, `verify_clip`, `relabel_clip`, `slice_clip`) and CLI (`generate`, `dataset`, `bulk`, `simulate`, `overlay`, `verify`, `relabel`, `slice`, `list`). |
-| [`hoopsim/pipeline.py`](hoopsim/pipeline.py) | `ClipConfig`, scene randomization orchestration, atomic staging, Blender invocation, and video encoding. |
-| [`hoopsim/core/`](hoopsim/core/) | Blender-safe pure-NumPy primitives: 3D math/rotations/color (`geom.py`), `SeedStreams` (`rng.py`), portable paths (`paths.py`), rulebook courts & Roboflow-33 landmarks (`court.py`), 29-joint skeleton (`skeleton.py`), and ball relief (`ball_surface.py`). |
-| [`hoopsim/sim/`](hoopsim/sim/) | Pure-NumPy basketball simulation: `runner.py` (`simulate` + `--require-event`), `game.py`, `tactics.py`, `steering.py`, `plays.py`, `scenarios.py`, `physics.py`, `motion.py`, `mocap.py`, `action_capture.py`, and `events.py`. |
-| [`hoopsim/camera.py`](hoopsim/camera.py) & [`broadcast.py`](hoopsim/broadcast.py) | 10 virtual camera operators with critically damped `Spring` pan/zoom/dolly, radial lens distortion, OpenCV extrinsics, floor homography, and game/shot-clock display timelines. |
-| [`hoopsim/assets/`](hoopsim/assets/) | Procedural 2D/3D assets: fictional naming (`naming.py`), shared typography/warps (`gfx.py`), court canvas (`court_canvas.py`), surfaces (`floors.py`), 11 vector logo families (`logos.py`), club kits (`kits.py`), ball/venue textures (`textures.py`), and MakeHuman body baker (`humans.py`). |
-| [`hoopsim/render/`](hoopsim/render/) | Headless Blender 5.3 renderer: `bl_dsl.py` (`ShaderGraph`, vectorized meshes, keyframes), `context.py` (`RenderContext`), `blender_main.py`, `passes.py` (RGB/ID/BVH labels/auto-exposure), `arena.py`, `hoop_mesh.py`, `faces.py`, pure-NumPy `garment_geom.py` & `rig_pose.py`, `garments.py`, and `human_rig.py`. |
-| [`hoopsim/export/`](hoopsim/export/) | Canonical `master.jsonl` & `InstanceMaskStore` (`master.py`), format writers (`formats.py`), play-by-play narration/QA (`narration.py`), broadcast post-processing & scorebug (`post.py`), `overlay.mp4` renderer (`viz.py`), dataset merger (`dataset.py`), stratified bulk planner & sharded/WebDataset exporter (`bulk.py`), and `verify_clip` (`verify.py`). |
-| [`hoopsim/backends/`](hoopsim/backends/) | Pluggable `RenderBackend` protocol (`base.py`) and local / multi-GPU workstation execution backend (`local.py`). |
+| [`sim2rim/__init__.py`](sim2rim/__init__.py), [`cli.py`](sim2rim/cli.py), [`clip.py`](sim2rim/clip.py) | Lazy public Python API (`Clip`, `ClipConfig`, `BulkSpec`, `simulate`, `generate_clip`, `generate_dataset`, `plan_bulk`, `run_bulk`, `export_shards`, `verify_clip`, `relabel_clip`, `slice_clip`) and CLI (`generate`, `dataset`, `bulk`, `simulate`, `overlay`, `verify`, `relabel`, `slice`, `list`). |
+| [`sim2rim/pipeline.py`](sim2rim/pipeline.py) | `ClipConfig`, scene randomization orchestration, atomic staging, Blender invocation, and video encoding. |
+| [`sim2rim/core/`](sim2rim/core/) | Blender-safe pure-NumPy primitives: 3D math/rotations/color (`geom.py`), `SeedStreams` (`rng.py`), portable paths (`paths.py`), rulebook courts & Roboflow-33 landmarks (`court.py`), 29-joint skeleton (`skeleton.py`), and ball relief (`ball_surface.py`). |
+| [`sim2rim/sim/`](sim2rim/sim/) | Pure-NumPy basketball simulation: `runner.py` (`simulate` + `--require-event`), `game.py`, `tactics.py`, `steering.py`, `plays.py`, `scenarios.py`, `physics.py`, `motion.py`, `mocap.py`, `action_capture.py`, and `events.py`. |
+| [`sim2rim/camera.py`](sim2rim/camera.py) & [`broadcast.py`](sim2rim/broadcast.py) | 10 virtual camera operators with critically damped `Spring` pan/zoom/dolly, radial lens distortion, OpenCV extrinsics, floor homography, and game/shot-clock display timelines. |
+| [`sim2rim/assets/`](sim2rim/assets/) | Procedural 2D/3D assets: fictional naming (`naming.py`), shared typography/warps (`gfx.py`), court canvas (`court_canvas.py`), surfaces (`floors.py`), 11 vector logo families (`logos.py`), club kits (`kits.py`), ball/venue textures (`textures.py`), and MakeHuman body baker (`humans.py`). |
+| [`sim2rim/render/`](sim2rim/render/) | Headless Blender 5.3 renderer: `bl_dsl.py` (`ShaderGraph`, vectorized meshes, keyframes), `context.py` (`RenderContext`), `blender_main.py`, `passes.py` (RGB/ID/BVH labels/auto-exposure), `arena.py`, `hoop_mesh.py`, `faces.py`, pure-NumPy `garment_geom.py` & `rig_pose.py`, `garments.py`, and `human_rig.py`. |
+| [`sim2rim/export/`](sim2rim/export/) | Canonical `master.jsonl` & `InstanceMaskStore` (`master.py`), format writers (`formats.py`), play-by-play narration/QA (`narration.py`), broadcast post-processing & scorebug (`post.py`), `overlay.mp4` renderer (`viz.py`), dataset merger (`dataset.py`), stratified bulk planner & sharded/WebDataset exporter (`bulk.py`), and `verify_clip` (`verify.py`). |
+| [`sim2rim/backends/`](sim2rim/backends/) | Pluggable `RenderBackend` protocol (`base.py`) and local / multi-GPU workstation execution backend (`local.py`). |
 
 ---
 
@@ -157,36 +157,36 @@ Every seed samples a coherent, self-consistent basketball world without external
 
 ### Option 1: All-in-One Docker Container *(Recommended — zero extra setup)*
 
-The prebuilt `linux/amd64` Docker image bundles **Blender 5.3.0** (Python 3.13), `ffmpeg`, `hoopsim` + all Python dependencies, **MPFB 2.0.18**, all CC0 MakeHuman skin/hair/shoe packs, 3D crowd meshes, Poly Haven HDRIs, and CMU mocap libraries in one self-contained container:
+The prebuilt `linux/amd64` Docker image bundles **Blender 5.3.0** (Python 3.13), `ffmpeg`, `sim2rim` + all Python dependencies, **MPFB 2.0.18**, all CC0 MakeHuman skin/hair/shoe packs, 3D crowd meshes, Poly Haven HDRIs, and CMU mocap libraries in one self-contained container:
 
 ```bash
-# Render on NVIDIA GPU (add `--gpus all -e HOOPSIM_DEVICE=gpu`; omit both for CPU)
-docker run --rm --gpus all -e HOOPSIM_DEVICE=gpu \
+# Render on NVIDIA GPU (add `--gpus all -e SIM2RIM_DEVICE=gpu`; omit both for CPU)
+docker run --rm --gpus all -e SIM2RIM_DEVICE=gpu \
   -v "$PWD/out:/work/out" \
-  ghcr.io/d-nyamkhuu/hoopsim-blender:5.3.0 \
-  hoopsim generate --out /work/out/clip1 --seed 1 --duration 8 --quality draft
+  ghcr.io/d-nyamkhuu/sim2rim-blender:5.3.0 \
+  sim2rim generate --out /work/out/clip1 --seed 1 --duration 8 --quality draft
 
 # Or build the image locally from the repository root
-docker build -f docker/Dockerfile -t hoopsim .
+docker build -f docker/Dockerfile -t sim2rim .
 ```
 
 The `5.3.0` tag moves only with releases; `latest` and `sha-<commit>` track `main`. The container runs as root, so files it writes into a mounted folder are root-owned; `docker run -u "$(id -u):$(id -g)" -e HOME=/tmp ...` writes them as your user instead.
 
 ### Option 2: Google Colab GPU (L4 recommended)
 
-`bash tools/colab/setup.sh` turns a Colab GPU VM into a hoopsim renderer (Blender 5.3, MPFB, MakeHuman packs, and the NVIDIA EGL/Vulkan registration EEVEE needs there). On an L4, `hoopsim bulk ... --gpus 0 --workers 3` renders about 2× more clips per hour than one clip at a time. See **[docs/COLAB.md](docs/COLAB.md)** for measured timings and speed tips.
+`bash tools/colab/setup.sh` turns a Colab GPU VM into a sim2rim renderer (Blender 5.3, MPFB, MakeHuman packs, and the NVIDIA EGL/Vulkan registration EEVEE needs there). On an L4, `sim2rim bulk ... --gpus 0 --workers 3` renders about 2× more clips per hour than one clip at a time. See **[docs/COLAB.md](docs/COLAB.md)** for measured timings and speed tips.
 
 ### Option 3: Local Installation (Linux / macOS / WSL2)
 
 * **Python 3.13+** (`uv` recommended) and `ffmpeg` on `PATH`.
-* **Blender 5.3** installed locally (optional if you only run engine-only `hoopsim simulate`). On Apple Silicon macOS, install native Blender 5.3 and point `HOOPSIM_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender` for native Metal GPU rendering.
+* **Blender 5.3** installed locally (optional if you only run engine-only `sim2rim simulate`). On Apple Silicon macOS, install native Blender 5.3 and point `SIM2RIM_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender` for native Metal GPU rendering.
 
 ```bash
-# 1. Clone the repository (run from checkout, or set HOOPSIM_ASSETS_DIR=/path/to/assets)
-git clone https://github.com/d-nyamkhuu/hoopsim.git
-cd hoopsim
+# 1. Clone the repository (run from checkout, or set SIM2RIM_ASSETS_DIR=/path/to/assets)
+git clone https://github.com/d-nyamkhuu/sim2rim.git
+cd sim2rim
 
-# 2. Create a virtual environment and install hoopsim + dev/verification dependencies
+# 2. Create a virtual environment and install sim2rim + dev/verification dependencies
 uv venv --python 3.13 && uv pip install -e ".[dev]"
 
 # 3. Fetch CC0 MakeHuman skin/hair/shoe packs (~700 MB, once) and install the MPFB 2.0.18 Blender extension
@@ -195,7 +195,7 @@ tools/mpfb/setup.sh
 ```
 
 > [!TIP]
-> **Engine-only simulation requires zero extra setup:** `hoopsim simulate --out out/sim1` runs immediately after `uv pip install -e .` without Blender or `tools/mpfb/setup.sh`. The 3D spectator library (`assets/crowd/`), HDRIs (`assets/hdri/`), and CMU mocap curves (`assets/mocap/`) are already bundled in this repository. Both `hoopsim <cmd>` and `python -m hoopsim <cmd>` invoke the same CLI.
+> **Engine-only simulation requires zero extra setup:** `sim2rim simulate --out out/sim1` runs immediately after `uv pip install -e .` without Blender or `tools/mpfb/setup.sh`. The 3D spectator library (`assets/crowd/`), HDRIs (`assets/hdri/`), and CMU mocap curves (`assets/mocap/`) are already bundled in this repository. Both `sim2rim <cmd>` and `python -m sim2rim <cmd>` invoke the same CLI.
 
 ---
 
@@ -205,7 +205,7 @@ tools/mpfb/setup.sh
 Simulate, render in Blender, post-process, export all label formats (`COCO`, `YOLO`, `MOT`, `TrackNet`, `Events`, `AVA`, `Masks`, `Crops`), and draw `overlay.mp4`:
 
 ```bash
-python -m hoopsim generate \
+python -m sim2rim generate \
   --out out/clip1 \
   --seed 1 \
   --duration 8 \
@@ -217,7 +217,7 @@ python -m hoopsim generate \
 Skip the instance-ID and ray-cast label passes when iterating on camera angles, motion, or visual look-dev:
 
 ```bash
-python -m hoopsim generate \
+python -m sim2rim generate \
   --out out/fast_layup \
   --start transition \
   --outcomes make_layup \
@@ -231,15 +231,15 @@ python -m hoopsim generate \
 
 ```bash
 # Guarantee a completed pass interception at realistic NBA game pace
-python -m hoopsim generate \
+python -m sim2rim generate \
   --out out/interception \
   --start halfcourt --duration 10 --pace 1.0 \
   --require-event steal_pass \
   --max-event-attempts 8
 
 # Guarantee a bounce-pass entry or a step-back three
-python -m hoopsim generate --out out/bounce --start inbound --require-event pass:bounce
-python -m hoopsim generate --out out/stepback --start stepback_three --require-event stepback
+python -m sim2rim generate --out out/bounce --start inbound --require-event pass:bounce
+python -m sim2rim generate --out out/stepback --start stepback_three --require-event stepback
 ```
 
 ### 4. Generate a Small Multi-Clip Dataset
@@ -247,15 +247,15 @@ Renders `N` randomized clips and merges `coco/`, `yolo/` (`detect`, `pose`, `cou
 
 ```bash
 # Local rendering (add --gpus 0,1,2,3 --workers 4 on a multi-GPU server)
-python -m hoopsim dataset --out datasets/run1 --n 20 --duration 6 --quality preview
+python -m sim2rim dataset --out datasets/run1 --n 20 --duration 6 --quality preview
 ```
 
 ### 5. Bulk Multi-Hour Training Dataset Generation (`bulk`)
-For large training runs (e.g., **10+ hours / ~1M frames**), use `hoopsim bulk` for deterministic stratification (venues, cameras, rare events, courts, defenses), explicit `train`/`val`/`test` seed ranges, task-based label selection, automatic resume & retries, intermediate pruning, and memory-safe **sharded COCO / YOLO / MOT / WebDataset `.tar`** exports:
+For large training runs (e.g., **10+ hours / ~1M frames**), use `sim2rim bulk` for deterministic stratification (venues, cameras, rare events, courts, defenses), explicit `train`/`val`/`test` seed ranges, task-based label selection, automatic resume & retries, intermediate pruning, and memory-safe **sharded COCO / YOLO / MOT / WebDataset `.tar`** exports:
 
 ```bash
 # 10-hour stratified dataset across all detected local GPUs
-python -m hoopsim bulk \
+python -m sim2rim bulk \
   --out datasets/hoops_10h \
   --hours 10 --duration 20 --fps 24 --renderer eevee --quality draft \
   --tasks detect,pose,track,events \
@@ -266,7 +266,7 @@ python -m hoopsim bulk \
   --gpus auto --shard-size 100 --webdataset --drop-frames
 
 # 10-hour dataset on a 4-GPU server with explicit disjoint seed ranges & 3 synced views
-python -m hoopsim bulk \
+python -m sim2rim bulk \
   --out datasets/hoops_10h_multiview \
   --duration 20 --fps 24 --renderer eevee --quality draft \
   --cameras broadcast_main,tactical_wide,baseline_low \
@@ -278,15 +278,15 @@ python -m hoopsim bulk \
   --shard-size 100 --webdataset
 
 # Dry-run first to inspect manifest.jsonl and exact split/mix counts without rendering
-python -m hoopsim bulk --out datasets/hoops_10h --hours 10 --env-mix arena=0.5,gym=0.3,outdoor=0.2 --dry-run
+python -m sim2rim bulk --out datasets/hoops_10h --hours 10 --env-mix arena=0.5,gym=0.3,outdoor=0.2 --dry-run
 
 # Or drive from a version-controlled JSON recipe (re-run safely anytime—resume is ON by default).
 # Flags typed next to --spec override the recipe; everything else comes from the recipe.
-python -m hoopsim bulk --out datasets/hoops_10h --spec recipe.json --gpus auto
+python -m sim2rim bulk --out datasets/hoops_10h --spec recipe.json --gpus auto
 ```
 
 > [!NOTE]
-> **Resume is config-aware**: each clip's `_DONE.json` stores a fingerprint of every setting that changes its pixels or labels, so changing duration, fps, renderer, resolution, mixes, or adding formats re-renders the affected clips instead of silently reusing stale ones. Shards are rebuilt from scratch on every run, and `splits/yolo_<task>.yaml` wires the train/val/test shards into one Ultralytics dataset. A hung Blender job is killed after `HOOPSIM_BLENDER_TIMEOUT` seconds (default: 10 min + 2 min per frame per view; `0` disables) and retried.
+> **Resume is config-aware**: each clip's `_DONE.json` stores a fingerprint of every setting that changes its pixels or labels, so changing duration, fps, renderer, resolution, mixes, or adding formats re-renders the affected clips instead of silently reusing stale ones. Shards are rebuilt from scratch on every run, and `splits/yolo_<task>.yaml` wires the train/val/test shards into one Ultralytics dataset. A hung Blender job is killed after `SIM2RIM_BLENDER_TIMEOUT` seconds (default: 10 min + 2 min per frame per view; `0` disables) and retried.
 
 > [!TIP]
 > **Bulk Task Presets (`--tasks`)**: `detect` (`coco,yolo`), `pose` (`coco,yolo`), `seg` (`coco,court`), `track` (`mot,tracknet`), `ball` (`tracknet`), `court` (`coco,yolo,court`), `events` (`events`), `action` (`ava,events`), `reid` (`crops`), `video` (`video_only`), `all`. Outputs are written per split under `splits/{train,val,test}/{clips.jsonl,coco/,yolo/,mot/,webdataset/}` so COCO JSON and YOLO directories stay bounded at million-frame scale.
@@ -295,7 +295,7 @@ python -m hoopsim bulk --out datasets/hoops_10h --spec recipe.json --gpus auto
 Simulate once and render multiple calibrated viewpoints simultaneously:
 
 ```bash
-python -m hoopsim generate \
+python -m sim2rim generate \
   --out out/buzzer_multiview \
   --start buzzer_beater --fps 24 --duration 4 \
   --cameras broadcast_main,tactical_wide,baseline_low
@@ -305,14 +305,14 @@ python -m hoopsim generate \
 Export 3D trajectories (`gt.npz`), `scene.json`, and event timelines without rendering pixels:
 
 ```bash
-python -m hoopsim simulate --out out/sim_only --duration 30 --seed 42
+python -m sim2rim simulate --out out/sim_only --duration 30 --seed 42
 ```
 
 ### 8. Inspect Available Options & Redraw QA Overlays
 
 ```bash
-python -m hoopsim list                  # Print all outcomes, events, starts, cameras, tasks, formats & presets
-python -m hoopsim overlay out/clip1     # Re-render overlay.mp4 from existing frames/ + labels/master.jsonl
+python -m sim2rim list                  # Print all outcomes, events, starts, cameras, tasks, formats & presets
+python -m sim2rim overlay out/clip1     # Re-render overlay.mp4 from existing frames/ + labels/master.jsonl
 ```
 
 ### Python API
@@ -320,7 +320,7 @@ python -m hoopsim overlay out/clip1     # Re-render overlay.mp4 from existing fr
 ```python
 import json
 import numpy as np
-from hoopsim import ClipConfig, generate_clip, simulate
+from sim2rim import ClipConfig, generate_clip, simulate
 
 # 1. Pure-NumPy simulation (returns Game instance, per-frame snapshots, and events in seconds)
 sim = simulate(
@@ -432,14 +432,14 @@ python -m unittest discover -s tests -p "test_*.py" -v
 
 # End-to-end 1-frame Blender smoke test + label/COCO/YOLO/MOT/TrackNet verifier
 python tests/smoke_render.py out/smoke
-python -m hoopsim verify out/smoke
+python -m sim2rim verify out/smoke
 ```
 
 | Tool | Purpose |
 | :--- | :--- |
 | [`tests/`](tests/) | Automated `unittest` suites covering shot arcs, `1.0g` dribbles, hand-ball contact, foot skating, tactics, officiating, crowd/garment geometry, and dataset exports. |
 | [`tools/build_scenario_gallery.py`](tools/build_scenario_gallery.py) | Deterministic candidate search, local Blender render, verification, and README builder for all 37 scenario clips. |
-| [`tools/verify_labels.py`](tools/verify_labels.py) | Thin CLI wrapper around `hoopsim.export.verify.verify_clip` (also `python -m hoopsim verify`). |
+| [`tools/verify_labels.py`](tools/verify_labels.py) | Thin CLI wrapper around `sim2rim.export.verify.verify_clip` (also `python -m sim2rim verify`). |
 | [`tools/lookdev.py`](tools/lookdev.py) | Rapid still-frame or full-clip visual look-development contact sheets across pinned scenes. |
 | [`tools/topdown.py`](tools/topdown.py) & [`tools/sweep.py`](tools/sweep.py) | Blender-free 2D top-down/side debug animation and exhaustive `starts × outcomes` engine consistency sweep. |
 | [`tools/pose_gallery.py`](tools/pose_gallery.py) & [`tools/portrait.py`](tools/portrait.py) | Renders action contact sheets and close-up kit/face inspection portraits on skinned MakeHuman rigs. |
@@ -447,22 +447,22 @@ python -m hoopsim verify out/smoke
 ### Documentation Index
 
 * **[docs/LABELS.md](docs/LABELS.md)** — Complete specification of `master.jsonl`, coordinate frames, occlusion/visibility definitions, and all downstream export schemas.
-* **[docs/detector-validation.md](docs/detector-validation.md)** — Pretrained CV detector benchmark (YOLO26x-Pose, Roboflow court-keypoint models, RF-DETR & YOLOX ball detectors) comparing `hoopsim` against real NBA footage.
+* **[docs/detector-validation.md](docs/detector-validation.md)** — Pretrained CV detector benchmark (YOLO26x-Pose, Roboflow court-keypoint models, RF-DETR & YOLOX ball detectors) comparing `sim2rim` against real NBA footage.
 * **[docs/nba-references.md](docs/nba-references.md)** — Frame-by-frame biomechanical comparison against NBA broadcast footage (`stepback_three`, `running_bank`, `outlet_break`).
 * **[docs/COLAB.md](docs/COLAB.md)** — Rendering on Google Colab GPUs: setup script, EEVEE driver fix, workers per GPU, and where render time goes.
 * **[docs/ASSETS.md](docs/ASSETS.md)** — Provenance and full licensing table for every third-party tool, HDRI, MakeHuman pack, and CMU motion-capture clip.
-* **[docs/research.md](docs/research.md)** — Survey of basketball video analytics tasks and standard dataset formats behind `hoopsim`'s design.
+* **[docs/research.md](docs/research.md)** — Survey of basketball video analytics tasks and standard dataset formats behind `sim2rim`'s design.
 
 ### Design Notes & Current Limitations
 
 * **Unlabelled Background Crowd**: Spectators, bench players, and coaches are unlabelled background meshes (`0` in instance masks; sideline bench/staff bounding boxes are provided in `master.jsonl: ignore_regions[]` so detectors trained on real data will not be penalized on them).
 * **Pace Compression**: Default `--pace 1.5` increases event frequency for short training clips (~1.2 decisive events per 8 s vs. ~0.5 at `--pace 1.0`). Use `--pace 1.0` when training temporal event-density priors.
-* **Train / Val Splitting**: `hoopsim dataset` merges all clips into one flat split (split at the **clip level** to avoid frame leakage). For multi-hour training sets, prefer `hoopsim bulk`, which automatically assigns disjoint clip-level `train`/`val`/`test` seed ranges (`--splits` / `--split-ratios`) and writes sharded per-split exports.
+* **Train / Val Splitting**: `sim2rim dataset` merges all clips into one flat split (split at the **clip level** to avoid frame leakage). For multi-hour training sets, prefer `sim2rim bulk`, which automatically assigns disjoint clip-level `train`/`val`/`test` seed ranges (`--splits` / `--split-ratios`) and writes sharded per-split exports.
 * **Simplified Micro-Contact**: While shots, passes, blocks, strips, dribbles, and catches enforce hand-surface proximity and dead-ball loose balls repel from player torsos, full soft-body cloth dynamics and individual hair-strand physics are not simulated.
 
 ### License & Third-Party Acknowledgements
 
-* **Source Code — [MIT License](LICENSE)**: All `hoopsim` source code in this repository is licensed under the MIT License (Copyright © 2026 Nyamkhuu Demberelsuren).
-* **Runtime & Docker Container Components (GPL-3.0)**: Rendering uses **Blender 5.3** (**GPL-3.0-or-later**) and optional body baking uses **MPFB 2.0.18** (**GPL-3.0-or-later** extension code; **CC0** base mesh/rig/targets). Neither is committed to this Git repository; both are downloaded by `tools/mpfb/setup.sh` or bundled into the prebuilt Docker image (`ghcr.io/d-nyamkhuu/hoopsim-blender:5.3.0`, OCI license `MIT AND GPL-3.0-or-later AND CC0-1.0`). Anyone redistributing that container image must honor the GPL-3.0 terms for the bundled Blender and MPFB components.
+* **Source Code — [MIT License](LICENSE)**: All `sim2rim` source code in this repository is licensed under the MIT License (Copyright © 2026 Nyamkhuu Demberelsuren).
+* **Runtime & Docker Container Components (GPL-3.0)**: Rendering uses **Blender 5.3** (**GPL-3.0-or-later**) and optional body baking uses **MPFB 2.0.18** (**GPL-3.0-or-later** extension code; **CC0** base mesh/rig/targets). Neither is committed to this Git repository; both are downloaded by `tools/mpfb/setup.sh` or bundled into the prebuilt Docker image (`ghcr.io/d-nyamkhuu/sim2rim-blender:5.3.0`, OCI license `MIT AND GPL-3.0-or-later AND CC0-1.0`). Anyone redistributing that container image must honor the GPL-3.0 terms for the bundled Blender and MPFB components.
 * **Human Assets & HDRIs (CC0-1.0)**: MakeHuman base meshes, macro targets, hair, skin, and shoe packs come from **MakeHuman Community** (**CC0**); environment lighting panoramas come from **Poly Haven** (**CC0**). All courts, team names, logos, jerseys, and sponsor boards are procedurally generated and fictional.
 * **Motion Capture (CMU Graphics Lab)**: The locomotion and basketball arm-action curves in `assets/mocap/` were obtained from [mocap.cs.cmu.edu](http://mocap.cs.cmu.edu). The database was created with funding from **NSF EIA-0196217**. Per CMU terms, the data is free for all uses including commercial products, but may not be resold directly as standalone motion-capture data. See **[docs/ASSETS.md](docs/ASSETS.md)** for full asset-by-asset provenance.

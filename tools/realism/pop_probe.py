@@ -11,8 +11,8 @@ sys.path.insert(0, ROOT)
 
 def job(a):
     start, seed = a
-    from hoopsim.sim.runner import simulate
-    from hoopsim.core.skeleton import JOINTS
+    from sim2rim.sim.runner import simulate
+    from sim2rim.core.skeleton import JOINTS
     r = simulate(duration=8, seed=seed, fps=30, start=start)
     fr = r["frames"]
     jt = np.stack([f["joints"] for f in fr]).astype(float)

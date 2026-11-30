@@ -1,6 +1,6 @@
 import sys; sys.path.insert(0, sys.argv[1])
 import numpy as np
-from hoopsim.sim.runner import simulate
+from sim2rim.sim.runner import simulate
 made_n = 0; seeds = [int(s) for s in sys.argv[2:]]
 for seed in seeds:
     r = simulate(duration=7, seed=seed, fps=30, start="euro_step")

@@ -7,7 +7,7 @@ import numpy as np
 
 repo, clips = sys.argv[1], sys.argv[2:]
 sys.path.insert(0, repo)
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 
 for path in clips:
     c = np.load(path)

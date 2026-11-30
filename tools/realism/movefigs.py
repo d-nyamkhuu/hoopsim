@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools" / "realism"))
-from hoopsim.core.skeleton import BONES, J  # noqa: E402
+from sim2rim.core.skeleton import BONES, J  # noqa: E402
 
 FPS = 30.0
 NAMES = list(J)
@@ -62,7 +62,7 @@ def ang(a, b):
 def _capture_one(job):
     kind, seed, out = job
     os.environ.setdefault("OMP_NUM_THREADS", "1")
-    from hoopsim.sim.runner import simulate
+    from sim2rim.sim.runner import simulate
     oc = {"layup": ["make_layup"], "floater": ["make_floater"], "dunk": ["dunk"], "hook_shot": ["make_hook"],
           "jump_shot": ["make_jumper"]}.get(kind)
     try:

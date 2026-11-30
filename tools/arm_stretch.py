@@ -9,8 +9,8 @@ import numpy as np
 
 clip = sys.argv[sys.argv.index("--") + 1]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hoopsim.render import blender_main as bm, rig_pose as rp  # noqa: E402
-from hoopsim.render.context import RenderContext  # noqa: E402
+from sim2rim.render import blender_main as bm, rig_pose as rp  # noqa: E402
+from sim2rim.render.context import RenderContext  # noqa: E402
 
 REC = {}
 _orig = rp.solve_pose

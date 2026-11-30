@@ -26,14 +26,14 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from hoopsim.broadcast import display_timeline
-from hoopsim.camera import CameraOperator, Spring, camera_arrays, intrinsics, look_rotation, opencv_extrinsics, project
-from hoopsim.core.court import get_court
-from hoopsim.sim.events import event_selector
-from hoopsim.sim.game import OUTCOMES
-from hoopsim.pipeline import ClipConfig
-from hoopsim.sim.runner import simulate
-from hoopsim.core.skeleton import J
+from sim2rim.broadcast import display_timeline
+from sim2rim.camera import CameraOperator, Spring, camera_arrays, intrinsics, look_rotation, opencv_extrinsics, project
+from sim2rim.core.court import get_court
+from sim2rim.sim.events import event_selector
+from sim2rim.sim.game import OUTCOMES
+from sim2rim.pipeline import ClipConfig
+from sim2rim.sim.runner import simulate
+from sim2rim.core.skeleton import J
 
 GALLERY_DIR = ROOT / "out" / "scenario_gallery"
 WORK_DIR = ROOT / "out" / "_dev" / "scenario_gallery_v3"
@@ -218,7 +218,7 @@ def clip_spec(name: str, seed: int) -> dict:
 
 
 def _board_shape_for_seed(seed: int, env_type: str) -> str:
-    from hoopsim.pipeline import sample_board_shape
+    from sim2rim.pipeline import sample_board_shape
     return sample_board_shape(seed, env_type)
 
 
@@ -823,7 +823,7 @@ def run_search(only: list[str] | None = None, force: bool = False) -> dict[str, 
 
 
 def _slice_scene_and_gt(name: str, prep_dir: Path, edit_dir: Path, first: int, last: int):
-    from hoopsim.clip import slice_clip
+    from sim2rim.clip import slice_clip
 
     def _hook(scene, gt, events, count, fps):
         if name not in ("break", "timeout", "period_end", "game_end", "pregame_warmup"):
@@ -839,9 +839,9 @@ def _slice_scene_and_gt(name: str, prep_dir: Path, edit_dir: Path, first: int, l
 
 def run_render(only: list[str] | None = None, force: bool = False,
                gpus: str | None = None, workers: int | None = None):
-    from hoopsim.backends.local import parse_gpus
-    from hoopsim.export.post import postprocess_frames
-    from hoopsim.pipeline import prepare_clip, run_blender
+    from sim2rim.backends.local import parse_gpus
+    from sim2rim.export.post import postprocess_frames
+    from sim2rim.pipeline import prepare_clip, run_blender
 
     if not MANIFEST_PATH.exists():
         raise FileNotFoundError(f"Missing {MANIFEST_PATH}; run `search` first.")
@@ -899,7 +899,7 @@ def run_render(only: list[str] | None = None, force: bool = False,
                     "CUDA_VISIBLE_DEVICES": gpu_id,
                     "EGL_VISIBLE_DEVICES": gpu_id,
                     "HIP_VISIBLE_DEVICES": gpu_id,
-                    "HOOPSIM_DEVICE": "gpu",
+                    "SIM2RIM_DEVICE": "gpu",
                 }
             run_blender(cfg, str(edit_dir), stage="rgb", env=env)
 

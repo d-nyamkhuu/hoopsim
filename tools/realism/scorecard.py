@@ -117,7 +117,7 @@ def _ang(a, b):
 
 def frame_metrics(frames, fps, heights=None):
     """Vectorised metrics. Returns (body [T,P,len(BODY)], arms [T,P,2,len(ARM)], palm [T,P,2,len(PALM)])."""
-    from hoopsim.core.skeleton import J
+    from sim2rim.core.skeleton import J
     jt = np.stack([f["joints"] for f in frames]).astype(np.float64)              # [T,P,29,3]
     T, P = jt.shape[:2]
     g = lambda n: jt[:, :, J[n]]
@@ -174,7 +174,7 @@ def frame_metrics(frames, fps, heights=None):
         flex = _ang(kn - hip, an - kn)
         kb = np.maximum(kb, ((_dot(off, heading) < -0.03) & (flex > 10)).astype(float))
     body[..., 7] = kb
-    from hoopsim.sim.action_capture import _ARM_SAMPLES, _arm_points, torso_depth
+    from sim2rim.sim.action_capture import _ARM_SAMPLES, _arm_points, torso_depth
     Hs = np.asarray(heights if heights is not None else [1.95] * P, float)[None, :P]
     rad = np.array([r for _, r in _ARM_SAMPLES] + [0.012, 0.012])
     deep = np.zeros((T, P))
@@ -183,7 +183,7 @@ def frame_metrics(frames, fps, heights=None):
                               np.stack([g(f"{s}_wrist"), g(f"{s}_hand")], -2)], -2)
         deep = np.maximum(deep, torso_depth(jt, pts, rad, np.broadcast_to(Hs, (T, P))).max(-1))
     body[..., 8] = (deep > 0.02).astype(float)
-    from hoopsim.sim.action_capture import (CALF_PROFILE, HEAD_R, THIGH_PROFILE, _LEG_SAMPLES, _capsule_depth,
+    from sim2rim.sim.action_capture import (CALF_PROFILE, HEAD_R, THIGH_PROFILE, _LEG_SAMPLES, _capsule_depth,
                                             _leg_points)
     RB = float(frames[0].get("ball_radius", 0.1194)) if hasattr(frames[0], "get") else 0.1194
     HH = np.broadcast_to(Hs, (T, P))
@@ -254,8 +254,8 @@ def frame_metrics(frames, fps, heights=None):
 def run_job(job):
     start, seed, event, dur = job
     os.environ.setdefault("OMP_NUM_THREADS", "1")
-    from hoopsim.sim.runner import simulate
-    from hoopsim.sim.events import EventNotFound
+    from sim2rim.sim.runner import simulate
+    from sim2rim.sim.events import EventNotFound
     t0 = time.time()
     try:
         r = simulate(duration=dur, fps=30, seed=seed, start=start, required_event=event, max_event_attempts=3 if event else 1)
@@ -273,7 +273,7 @@ def run_job(job):
 
 
 def default_jobs(seeds=4, dur=8.0):
-    from hoopsim.sim.scenarios import SCENARIO_STARTS
+    from sim2rim.sim.scenarios import SCENARIO_STARTS
     jobs = []
     for s in range(seeds * 4):
         jobs.append(("halfcourt", s, None, dur))

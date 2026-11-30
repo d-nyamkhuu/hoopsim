@@ -19,8 +19,8 @@ import numpy as np
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(__file__))
-from hoopsim.core.skeleton import J  # noqa: E402
-from hoopsim.sim.motion import A  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
+from sim2rim.sim.motion import A  # noqa: E402
 
 CONV = os.path.join(ROOT, "out", "_dev", "studio33", "converted")
 RETIME = 1.3
@@ -148,7 +148,7 @@ def clip_curves(name):
 
 def run_job(job):
     os.environ.setdefault("OMP_NUM_THREADS", "1")
-    from hoopsim.sim.runner import simulate
+    from sim2rim.sim.runner import simulate
     start, seed, event, dur = job
     try:
         r = simulate(duration=dur, fps=30, seed=seed, start=start, required_event=event, max_event_attempts=1)

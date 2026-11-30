@@ -30,7 +30,7 @@ from scipy.spatial import cKDTree
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
-from hoopsim.core.skeleton import J  # noqa: E402
+from sim2rim.core.skeleton import J  # noqa: E402
 
 OUT = os.path.join(ROOT, "out", "_dev", "rom")
 REF = os.path.join(OUT, "ref_s33.npz")
@@ -278,7 +278,7 @@ def build(converted, groups_csv):
 # ---------------------------------------------------------------- query
 def mirror_joints(jt):
     """Left-right mirror of a joint array [..., 29, 3] (swap l_/r_ joints, flip y)."""
-    from hoopsim.core.skeleton import JOINTS
+    from sim2rim.core.skeleton import JOINTS
     idx = [J[n.replace("l_", "#").replace("r_", "l_").replace("#", "r_")] if n[:2] in ("l_", "r_") else J[n] for n in JOINTS]
     return jt[..., idx, :] * np.array([1.0, -1.0, 1.0])
 
@@ -479,8 +479,8 @@ def check_clip(clip, pids=None, frames=None):
 # ---------------------------------------------------------------- sims
 def _sim_job(job):
     os.environ.setdefault("OMP_NUM_THREADS", "1")
-    from hoopsim.sim.runner import simulate
-    from hoopsim.sim.events import EventNotFound
+    from sim2rim.sim.runner import simulate
+    from sim2rim.sim.events import EventNotFound
     start, seed, event, dur = job
     try:
         r = simulate(duration=dur, fps=30, seed=seed, start=start, required_event=event, max_event_attempts=3 if event else 1)

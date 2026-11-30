@@ -1,21 +1,21 @@
 # Third-Party Assets & Licensing
 
-`hoopsim`'s source code is licensed under the **[MIT License](../LICENSE)**. Third-party tools and datasets used with `hoopsim` retain their own licenses as documented below.
+`sim2rim`'s source code is licensed under the **[MIT License](../LICENSE)**. Third-party tools and datasets used with `sim2rim` retain their own licenses as documented below.
 
 ## Licensing Summary
 
 | Component | Source | License | Included in Git? | Included in Docker Image? |
 | :--- | :--- | :--- | :---: | :---: |
-| `hoopsim` source code | This repository | **MIT** | Yes | Yes |
+| `sim2rim` source code | This repository | **MIT** | Yes | Yes |
 | Blender 5.3.0 | [blender.org](https://www.blender.org) | **GPL-3.0-or-later** | No | Yes |
 | MPFB 2.0.18 extension code | [extensions.blender.org/add-ons/mpfb](https://extensions.blender.org/add-ons/mpfb/) | **GPL-3.0-or-later** | No | Yes |
 | MakeHuman base mesh, targets, rig, skin/hair/shoe packs | [makehumancommunity.org](https://static.makehumancommunity.org/assets/assetpacks.html) | **CC0-1.0** | No *(fetched via `tools/mpfb/setup.sh`)* | Yes |
 | 3D crowd meshes (`assets/crowd/c1_*.npz`) | Derived from MakeHuman CC0 packs (`tools/build_crowd.py`) | **CC0-1.0** | Yes | Yes |
 | Environment HDRIs (`assets/hdri/`) | [Poly Haven](https://polyhaven.com/hdris) | **CC0-1.0** | Yes | Yes |
 | Motion-capture libraries (`assets/mocap/*.npz`) | [CMU Graphics Lab Mocap DB](http://mocap.cs.cmu.edu) | Free for all uses; no direct resale *(NSF EIA-0196217)* | Yes | Yes |
-| Courts, team logos, kits, balls, sponsor boards | Generated procedurally (`hoopsim/assets/`) | **MIT** *(fictional)* | Generated at runtime | Generated at runtime |
+| Courts, team logos, kits, balls, sponsor boards | Generated procedurally (`sim2rim/assets/`) | **MIT** *(fictional)* | Generated at runtime | Generated at runtime |
 
-> **Container redistribution note:** While `hoopsim` source code is MIT-licensed, the prebuilt Docker image (`ghcr.io/d-nyamkhuu/hoopsim-blender:5.3.0`) bundles Blender 5.3 and MPFB 2.0.18 (both GPL-3.0). Anyone redistributing that container image must comply with the GPL-3.0 terms for those bundled components.
+> **Container redistribution note:** While `sim2rim` source code is MIT-licensed, the prebuilt Docker image (`ghcr.io/d-nyamkhuu/sim2rim-blender:5.3.0`) bundles Blender 5.3 and MPFB 2.0.18 (both GPL-3.0). Anyone redistributing that container image must comply with the GPL-3.0 terms for those bundled components.
 
 ---
 
@@ -33,7 +33,7 @@
 | `assets/hdri/outdoor/abandoned_parking_2k.hdr` | https://polyhaven.com/a/abandoned_parking | CC0 | World lighting / background (outdoor) |
 | `assets/hdri/outdoor/belfast_sunset_2k.hdr` | https://polyhaven.com/a/belfast_sunset | CC0 | World lighting / background (outdoor) |
 
-All other textures (court floors, jerseys, balls, crowd, ad boards) are generated procedurally by `hoopsim/assets/textures.py` and `hoopsim/assets/floors.py`; brand and team names are generated from random syllables.
+All other textures (court floors, jerseys, balls, crowd, ad boards) are generated procedurally by `sim2rim/assets/textures.py` and `sim2rim/assets/floors.py`; brand and team names are generated from random syllables.
 
 ---
 
@@ -73,18 +73,18 @@ Requested acknowledgement (keep with anything published from this project):
 
 ## Motion Reference Material (not redistributed)
 
-Some hand-keyed action poses in `hoopsim/sim/motion.py` and `action_capture.py` (layup carry, floater off-arm,
+Some hand-keyed action poses in `sim2rim/sim/motion.py` and `action_capture.py` (layup carry, floater off-arm,
 screen stance, chest-pass follow-through) were tuned by measuring joint angles in a commercial Unity
 animation pack (Studio33 Interactive Basketball) and in broadcast footage, using the offline tools under
 `tools/realism/`. Only hand-written numeric pose parameters live in this repository; no animation data, meshes,
 frames or converted clips from those sources are committed, bundled in the Docker image, or downloaded at runtime.
-All motion data that ships with hoopsim is the CMU set described above.
+All motion data that ships with sim2rim is the CMU set described above.
 
 ---
 
 ## Generated Graphics
 
-Team names, emblems, wordmarks, sponsor panels, banners, kit lettering, and floor surfaces are drawn by `hoopsim/assets/naming.py`, `hoopsim/assets/logos.py`, `hoopsim/assets/kits.py`, and `hoopsim/assets/floors.py` from random syllables and procedural geometry. Blocklists filter names that collide with real cities, clubs, brands, or three-letter club codes; the lists are best-effort, so review generated names before publishing a dataset.
+Team names, emblems, wordmarks, sponsor panels, banners, kit lettering, and floor surfaces are drawn by `sim2rim/assets/naming.py`, `sim2rim/assets/logos.py`, `sim2rim/assets/kits.py`, and `sim2rim/assets/floors.py` from random syllables and procedural geometry. Blocklists filter names that collide with real cities, clubs, brands, or three-letter club codes; the lists are best-effort, so review generated names before publishing a dataset.
 
 ---
 
@@ -99,4 +99,4 @@ Team names, emblems, wordmarks, sponsor panels, banners, kit lettering, and floo
 
 These packs are baked into the prebuilt Docker image (`docker/Dockerfile`) or downloaded locally to `assets/mh_data/data/` via `tools/mpfb/setup.sh`.
 
-When MPFB is installed, `hoopsim/render/mpfb_bake.py` invokes MPFB's `HumanService` inside Blender once per body variant to fit hair, eyebrows, eyelashes, eyes, and shoes and caches plain NumPy arrays in `assets/humans/v5x_*.npz`; rendering itself does not require MPFB once cached. Without MPFB (`--no-mpfb`, or when the extension is absent), the pure-NumPy path in `hoopsim/assets/humans.py` parses the CC0 base data directly (identical body shape to <0.1 mm, without hair cards or photographic skin textures). Engine-only simulation (`hoopsim simulate`) requires neither Blender nor MakeHuman data.
+When MPFB is installed, `sim2rim/render/mpfb_bake.py` invokes MPFB's `HumanService` inside Blender once per body variant to fit hair, eyebrows, eyelashes, eyes, and shoes and caches plain NumPy arrays in `assets/humans/v5x_*.npz`; rendering itself does not require MPFB once cached. Without MPFB (`--no-mpfb`, or when the extension is absent), the pure-NumPy path in `sim2rim/assets/humans.py` parses the CC0 base data directly (identical body shape to <0.1 mm, without hair cards or photographic skin textures). Engine-only simulation (`sim2rim simulate`) requires neither Blender nor MakeHuman data.

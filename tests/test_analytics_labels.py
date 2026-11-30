@@ -9,23 +9,23 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from hoopsim.sim.action_capture import ALIASES, apply_capture, library, retarget
-from hoopsim.core.ball_surface import panel_height
-from hoopsim.assets.textures import BALL_DESIGNS, ball_texture
-from hoopsim.sim.motion import A, ActionState, Animator
-from hoopsim.broadcast import display_timeline
-from hoopsim.camera import CameraOperator, camera_arrays, project
-from hoopsim.core.court import get_court
-from hoopsim.sim.events import SHOWCASES, EventNotFound, event_selector, matching_event, preferred_start
-from hoopsim.sim.game import DRIBBLE_IMPACT, Ball, Game, PossessionPlan
-from hoopsim.export import ACTION_MAP, _decode_instance, _instance_palette
-from hoopsim.sim.physics import BallPhysics, BallState, plan_shot
-from hoopsim.sim.plays import _strip_direction, assign_marks, dead_ball, finish, free_throws, jump_ball, pick_and_roll, inbound_after_make
-from hoopsim.sim.scenarios import REST, timeout
-from hoopsim.pipeline import ClipConfig, generate_clip, human_variant
-from hoopsim.render.faces import gaze_angles
-from hoopsim.sim.runner import simulate
-from hoopsim.core.skeleton import Body, J, PoseParams, assemble
+from sim2rim.sim.action_capture import ALIASES, apply_capture, library, retarget
+from sim2rim.core.ball_surface import panel_height
+from sim2rim.assets.textures import BALL_DESIGNS, ball_texture
+from sim2rim.sim.motion import A, ActionState, Animator
+from sim2rim.broadcast import display_timeline
+from sim2rim.camera import CameraOperator, camera_arrays, project
+from sim2rim.core.court import get_court
+from sim2rim.sim.events import SHOWCASES, EventNotFound, event_selector, matching_event, preferred_start
+from sim2rim.sim.game import DRIBBLE_IMPACT, Ball, Game, PossessionPlan
+from sim2rim.export import ACTION_MAP, _decode_instance, _instance_palette
+from sim2rim.sim.physics import BallPhysics, BallState, plan_shot
+from sim2rim.sim.plays import _strip_direction, assign_marks, dead_ball, finish, free_throws, jump_ball, pick_and_roll, inbound_after_make
+from sim2rim.sim.scenarios import REST, timeout
+from sim2rim.pipeline import ClipConfig, generate_clip, human_variant
+from sim2rim.render.faces import gaze_angles
+from sim2rim.sim.runner import simulate
+from sim2rim.core.skeleton import Body, J, PoseParams, assemble
 from tests.metrics import contact_skate, continuity, showcase_metrics
 
 
@@ -43,7 +43,7 @@ class AnalyticsLabelTests(unittest.TestCase):
         cfg = ClipConfig(start=start, seed=15, fps=24, duration=seconds, court="nba", defense="man",
                          camera="tactical_wide", width=640, height=360, environment="gym",
                          mpfb=False, render=False, formats=["events"], **options)
-        with patch("hoopsim.pipeline.randomize_scene", side_effect=scene), patch("hoopsim.broadcast.venue_displays"):
+        with patch("sim2rim.pipeline.randomize_scene", side_effect=scene), patch("sim2rim.broadcast.venue_displays"):
             return Path(generate_clip(cfg, str(root / start), progress=lambda _: None))
 
     @staticmethod
@@ -51,7 +51,7 @@ class AnalyticsLabelTests(unittest.TestCase):
         return [json.loads(line) for line in (path / "labels/master.jsonl").read_text().splitlines()]
 
     def test_gather_transitions_and_travel_whistle(self):
-        from hoopsim.sim.game import GatherTracker
+        from sim2rim.sim.game import GatherTracker
         tracker = GatherTracker()
         for frame, contact in enumerate(((0, 0), (0, 1), (1, 0), (0, 1), (1, 0))):
             tracker.update(3, contact, frame)
@@ -81,7 +81,7 @@ class AnalyticsLabelTests(unittest.TestCase):
                                 and q["evidence_frames"] == [whistle["frame"]] for q in qa))
 
     def test_tactical_edges_legal_gathers_and_narration(self):
-        from hoopsim.export import export_all
+        from sim2rim.export import export_all
         with tempfile.TemporaryDirectory() as tmp:
             kinds = set()
             for start in ("post_iso", "pindown", "dho"):
@@ -143,7 +143,7 @@ class AnalyticsLabelTests(unittest.TestCase):
             self.assertEqual(kinds, {"guarding", "passing", "screening", "contesting", "double_teaming"})
 
     def test_narration_coverage_finishes_and_observed_glass(self):
-        from hoopsim.export import write_play_by_play
+        from sim2rim.export import write_play_by_play
 
         def event(event_type, frame, pid, dst=None, **attrs):
             return dict(type=event_type, frame=frame, player=pid, other=dst, team=0, attrs=attrs)
@@ -168,8 +168,8 @@ class AnalyticsLabelTests(unittest.TestCase):
 
     def test_scorebug_ink_occlusion_and_crowd_export(self):
         from PIL import Image
-        from hoopsim.export import post
-        from hoopsim.export import export_all
+        from sim2rim.export import post
+        from sim2rim.export import export_all
         with tempfile.TemporaryDirectory() as tmp:
             path = self.make_clip(Path(tmp), "inbound", 2/24)
             scene = json.loads((path / "scene.json").read_text())
@@ -196,7 +196,7 @@ class AnalyticsLabelTests(unittest.TestCase):
                     yy, xx = np.where(np.any(np.asarray(blank) != np.asarray(graphic), axis=2))
                     box = next(f["bbox"] for f in fields if f["name"] == prefix+"_score")
                     self.assertEqual(box, [xx.min(), yy.min(), xx.max()+1, yy.max()+1])
-            with patch("hoopsim.export.post.look_params", return_value=params.copy()):
+            with patch("sim2rim.export.post.look_params", return_value=params.copy()):
                 self.assertTrue(post.postprocess_frames(path))
             marker = json.loads((path / "frames/.post.json").read_text())
             x, y, u, v = marker["scorebug_rect"]
@@ -275,7 +275,7 @@ class AnalyticsLabelTests(unittest.TestCase):
             gt.pop("contest_targets")
             gt.pop("pass_target")
             np.savez(path / "gt.npz", **gt)
-            from hoopsim.export import build_master
+            from sim2rim.export import build_master
             _, legacy = build_master(path)
             self.assertEqual(legacy[0]["scorebug"], dict(rect=[x,y,u,v], fields=[]))
             self.assertEqual(legacy[0]["ball"]["visible_fraction"], 0.)
@@ -283,9 +283,9 @@ class AnalyticsLabelTests(unittest.TestCase):
 
     def test_radial_round_trip_and_pinhole_identity(self):
         from PIL import Image
-        from hoopsim.export import post
-        from hoopsim.camera import sample_distortion, warp_radial
-        from hoopsim.export import export_all, write_court_masks
+        from sim2rim.export import post
+        from sim2rim.camera import sample_distortion, warp_radial
+        from sim2rim.export import export_all, write_court_masks
         cam = dict(kind=["broadcast_main","broadcast_main","bleacher_phone"],shot_id=[0,0,1])
         lens = sample_distortion(cam,15)
         np.testing.assert_array_equal(lens[0],lens[1])

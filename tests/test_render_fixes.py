@@ -12,10 +12,10 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from hoopsim.camera import _inverse_radial_scale, intrinsics, overscan_margin, overscan_padding, warp_radial
-from hoopsim.render.card_alpha import face_alpha_coverage, polygon_uv_at, sample_alpha
-from hoopsim.render.context import STAGES, smooth_within_shots, validate_stage
-from hoopsim.render.garment_geom import _compact_vertices, _dominant_bone
+from sim2rim.camera import _inverse_radial_scale, intrinsics, overscan_margin, overscan_padding, warp_radial
+from sim2rim.render.card_alpha import face_alpha_coverage, polygon_uv_at, sample_alpha
+from sim2rim.render.context import STAGES, smooth_within_shots, validate_stage
+from sim2rim.render.garment_geom import _compact_vertices, _dominant_bone
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -130,7 +130,7 @@ class LensOverscan(unittest.TestCase):
         np.testing.assert_array_equal(warp_radial(ids, self.K, None), centre)  # zero lens: plain centre crop
 
     def test_postprocess_crops_overscanned_frames(self):
-        from hoopsim.export import post
+        from sim2rim.export import post
         mx, my = overscan_margin([self.K], [self.c], self.W, self.H)
         with tempfile.TemporaryDirectory() as tmp:
             clip = Path(tmp)
@@ -181,7 +181,7 @@ class Stages(unittest.TestCase):
 
 class VendoredFont(unittest.TestCase):
     def test_vendored_font_preferred_and_identical_to_host_font(self):
-        from hoopsim.assets import gfx
+        from sim2rim.assets import gfx
         self.assertTrue(os.path.isfile(gfx.VENDORED_FONT))
         self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(gfx.VENDORED_FONT), "LICENSE")))
         self.assertEqual(gfx.FONT_CANDIDATES[0], gfx.VENDORED_FONT)

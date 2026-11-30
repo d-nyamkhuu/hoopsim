@@ -7,7 +7,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import mocap_extract as mocap
-from hoopsim.sim.motion import A
+from sim2rim.sim.motion import A
 
 # Zero-based CMU frames: preparation, wrist extension/contact landmark, recovery.
 # 143_20 throws left-handed. 141_11 has a right-handed throw.

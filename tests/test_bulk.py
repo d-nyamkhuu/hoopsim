@@ -12,10 +12,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-import hoopsim as hs
-from hoopsim.backends.local import LocalBackend, parse_gpus
-from hoopsim.cli import main as cli_main
-from hoopsim.export.bulk import (
+import sim2rim as hs
+from sim2rim.backends.local import LocalBackend, parse_gpus
+from sim2rim.cli import main as cli_main
+from sim2rim.export.bulk import (
     BulkSpec,
     export_shards,
     parse_mix,
@@ -25,7 +25,7 @@ from hoopsim.export.bulk import (
     run_bulk,
     summarize_plan,
 )
-from hoopsim.pipeline import ClipConfig, is_clip_done, mark_clip_done, prune_clip
+from sim2rim.pipeline import ClipConfig, is_clip_done, mark_clip_done, prune_clip
 
 
 _ENV0 = dict(os.environ)
@@ -167,7 +167,7 @@ class BulkGenerationTests(unittest.TestCase):
                 retries=2,
                 base=ClipConfig(duration=4.0, fps=24.0, overlay=False, prune_intermediates=True),
             )
-            with patch("hoopsim.pipeline.generate_clip", side_effect=mock_gen):
+            with patch("sim2rim.pipeline.generate_clip", side_effect=mock_gen):
                 res1 = run_bulk(spec, backend="local", progress=lambda *a: None)
             self.assertEqual(res1["succeeded"], 5)
             self.assertEqual(res1["failed"], 0)
@@ -197,7 +197,7 @@ class BulkGenerationTests(unittest.TestCase):
 
             # Second run with resume=True skips all 5 completed clips
             calls.clear()
-            with patch("hoopsim.pipeline.generate_clip", side_effect=mock_gen):
+            with patch("sim2rim.pipeline.generate_clip", side_effect=mock_gen):
                 res2 = run_bulk(spec, backend="local", progress=lambda *a: None)
             self.assertEqual(calls, [])
             self.assertEqual(res2["skipped"], 5)
@@ -215,7 +215,7 @@ class BulkGenerationTests(unittest.TestCase):
 
             backend = LocalBackend(gpus="0,1", workers=2, use_threads=True)
             jobs = [(ClipConfig(seed=i), os.path.join(tmp, f"c{i}")) for i in range(4)]
-            with patch("hoopsim.pipeline.generate_clip", side_effect=fake_gen):
+            with patch("sim2rim.pipeline.generate_clip", side_effect=fake_gen):
                 out = backend.run_clips(jobs, progress=lambda *a: None)
             self.assertEqual([err for _, err in out], [None, None, None, None])
             self.assertEqual({g for g, _ in seen_gpus}, {"0", "1"})

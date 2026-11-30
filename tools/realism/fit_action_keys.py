@@ -1,4 +1,4 @@
-"""Measure hoopsim ActionDef key parameters (crouch, lean, twist, rw, lw, jump, release) from a converted clip.
+"""Measure sim2rim ActionDef key parameters (crouch, lean, twist, rw, lw, jump, release) from a converted clip.
 
 usage: python -I fit_action_keys.py <repo> <clip.npz> <action_name>
 """
@@ -7,8 +7,8 @@ import numpy as np
 
 repo, clip, action = sys.argv[1:4]
 sys.path.insert(0, repo)
-from hoopsim.core.skeleton import J, Body  # noqa: E402
-from hoopsim.sim.motion import A, _keys_at, _key_value  # noqa: E402
+from sim2rim.core.skeleton import J, Body  # noqa: E402
+from sim2rim.sim.motion import A, _keys_at, _key_value  # noqa: E402
 
 c = np.load(clip)
 jt, fps = c["joints"].astype(float), float(c["fps"])

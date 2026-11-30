@@ -9,23 +9,23 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from hoopsim.sim.action_capture import ALIASES, apply_capture, library, retarget
-from hoopsim.core.ball_surface import panel_height
-from hoopsim.assets.textures import BALL_DESIGNS, ball_texture
-from hoopsim.sim.motion import A, ActionState, Animator
-from hoopsim.broadcast import display_timeline
-from hoopsim.camera import CameraOperator, camera_arrays, project
-from hoopsim.core.court import get_court
-from hoopsim.sim.events import SHOWCASES, EventNotFound, event_selector, matching_event, preferred_start
-from hoopsim.sim.game import DRIBBLE_IMPACT, Ball, Game, PossessionPlan
-from hoopsim.export import ACTION_MAP, _decode_instance, _instance_palette
-from hoopsim.sim.physics import BallPhysics, BallState, plan_shot
-from hoopsim.sim.plays import _strip_direction, assign_marks, dead_ball, finish, free_throws, jump_ball, pick_and_roll, inbound_after_make
-from hoopsim.sim.scenarios import REST, timeout
-from hoopsim.pipeline import ClipConfig, generate_clip, human_variant
-from hoopsim.render.faces import gaze_angles
-from hoopsim.sim.runner import simulate
-from hoopsim.core.skeleton import Body, J, PoseParams, assemble
+from sim2rim.sim.action_capture import ALIASES, apply_capture, library, retarget
+from sim2rim.core.ball_surface import panel_height
+from sim2rim.assets.textures import BALL_DESIGNS, ball_texture
+from sim2rim.sim.motion import A, ActionState, Animator
+from sim2rim.broadcast import display_timeline
+from sim2rim.camera import CameraOperator, camera_arrays, project
+from sim2rim.core.court import get_court
+from sim2rim.sim.events import SHOWCASES, EventNotFound, event_selector, matching_event, preferred_start
+from sim2rim.sim.game import DRIBBLE_IMPACT, Ball, Game, PossessionPlan
+from sim2rim.export import ACTION_MAP, _decode_instance, _instance_palette
+from sim2rim.sim.physics import BallPhysics, BallState, plan_shot
+from sim2rim.sim.plays import _strip_direction, assign_marks, dead_ball, finish, free_throws, jump_ball, pick_and_roll, inbound_after_make
+from sim2rim.sim.scenarios import REST, timeout
+from sim2rim.pipeline import ClipConfig, generate_clip, human_variant
+from sim2rim.render.faces import gaze_angles
+from sim2rim.sim.runner import simulate
+from sim2rim.core.skeleton import Body, J, PoseParams, assemble
 from tests.metrics import contact_skate, continuity, showcase_metrics
 
 

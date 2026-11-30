@@ -16,8 +16,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hoopsim.camera import project
-from hoopsim.core.skeleton import J
+from sim2rim.camera import project
+from sim2rim.core.skeleton import J
 
 # The release frame is an observational anchor. The knots track the shooter in
 # a 320x180 view and guide only the magnifier. They never steer the simulation.
